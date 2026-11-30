@@ -1,6 +1,6 @@
 # TIAGO roadmap
 
-Status: staged architecture plan, 2026-10-05; profile-inference section 2026-10-26. The October 2 VMEC++/magnetic
+Status: staged architecture plan, 2026-10-05; profile-inference section 2026-10-26; T6 and T7 2026-11-30. The October 2 VMEC++/magnetic
 delivery remains the implemented baseline. This roadmap does not imply that
 later items already exist.
 
@@ -114,8 +114,8 @@ Planned, in this order (plan of 2026-11-16, not started unless noted):
    rotation, visible bremsstrahlung, edge beams and probes (lithium beam
    done: [lithium-beam emission](docs/lithium-beam.md)).
 
-Device geometry and calibrations of these instruments belong in the private
-device companions, not here.
+Device geometry and calibrations of these instruments belong in the device
+companion packages (T7.6), not here.
 
 Reuse KIN6D physical forward primitives when appropriate while keeping
 instrument/calibration semantics in TIAGO.
@@ -165,6 +165,77 @@ Do not schedule HMC/SMC/MCMC simply for completeness. First demonstrate a case
 where the within-equilibrium posterior is materially non-Gaussian or the finite
 mixture of local Laplace approximations fails a coverage/predictive check.
 Then choose the cheapest gradient-aware method that addresses that failure.
+
+NUTS is available ([inference](docs/inference.md)). The evidence case for the
+next method is model comparison between magnetic topologies: the odds between
+a nested model, a nested model with a profile plateau and an island model of
+width and helical phase. These families differ in dimension, and the island
+width posterior is truncated at zero, so Laplace evidence is not reliable
+there. Add nested sampling or sequential Monte Carlo with thermodynamic
+integration for evidence, checked against analytic evidence on Gaussian
+families and against each other on the
+[island-signatures](https://github.com/itpplasma/island-signatures) cases.
+
+## T7 — complete reconstruction tool for the community
+
+Goal: any group can reconstruct equilibrium, kinetic profiles and diagnostic
+calibrations of a tokamak or stellarator with TIAGO, from recorded signals,
+with derivatives, uncertainty and provenance, without help from the authors.
+The yardstick is the published integrated-data-analysis frameworks Minerva
+(W7-X, JET) and IDA (ASDEX Upgrade). Each item below is verified on public or
+synthetic data.
+
+1. **Magnetic topology as a model choice.** An island family in the joint
+   fit: field-line-label profiles on fields whose island width and phase are
+   parameters with derivatives, starting from vacuum and frozen-current
+   fields and moving to non-nested equilibria. Odds against the nested and
+   plateau families through T6.
+2. **Provider seam.** VMEC++, G-EQDSK with FreeGSNKE, and SPECTRE already
+   enter TIAGO through separate paths; this is the trigger of T1. Extend it to
+   GVEC and DESC for nested 3-D states and to MILCA and SPECTRE for
+   non-nested states, each with its derivative route stated (exact adjoint,
+   automatic differentiation or re-solved finite differences).
+3. **Native free-boundary axisymmetric provider** with exact derivatives, so
+   tokamak reconstruction does not depend on a Python solver in the loop and
+   converges on the cases where the FreeGSNKE fit did not.
+4. **Time-dependent inference.** Temporal priors that couple time slices, and
+   current diffusion with neoclassical resistivity and bootstrap current as a
+   physics prior on the current profile between slices. Sawteeth and ELMs as
+   explicit events, not noise.
+5. **Missing quantities in the joint fit.** Ion temperature, rotation and
+   radial electric field, effective charge and impurity densities, fast-ion
+   pressure and its anisotropy in the equilibrium. Missing forward models:
+   bolometer tomography, visible bremsstrahlung, polarimetry and Faraday
+   rotation, edge probes, helium beam.
+6. **Device companion packages.** A versioned, validated machine description
+   (coils, wall, sensors, sightlines, channel maps, calibration records with
+   their priors, signal-source adapter) loaded at run time instead of a build
+   against the TIAGO source tree. A template package and public example
+   companions: the generic tokamak of the synthetic testbed and LHD from NIFS
+   open data.
+7. **Standards.** IMAS IDS input and output for machine description,
+   equilibrium, profiles and diagnostics; COCOS conventions checked on input;
+   G-EQDSK output; MDSplus and UDA signal sources besides the existing HTTP
+   and netCDF sources.
+8. **Distribution.** Continuous integration on hosted runners for every pull
+   request, tagged releases with a Zenodo DOI, conda-forge and Spack recipes
+   and a container image. A build without Enzyme for forward models and fixed
+   equilibria, and prebuilt binaries with Enzyme for reconstruction.
+9. **User interface.** A Python layer for setup, data access and plots on top
+   of the Fortran core, which keeps the inference. A user guide that runs
+   from installation to a posterior on public data, an API reference and
+   example notebooks.
+10. **Validation on public data.** The synthetic tokamak testbed with known
+    answers, the island-signatures stellarator cases, LHD open data, and
+    published results of Minerva and IDA where their inputs are public. An
+    open synthetic benchmark with withheld truths that other reconstruction
+    codes can enter.
+11. **Speed.** Between-shot automation, amortized inference trained on TIAGO
+    forward models with the exact model as final check, and GPU kernels for
+    the costly forward models after profiling.
+12. **Robust data handling.** Per-channel fault and saturation detection,
+    automatic masking with recorded reasons, and prediction of missing
+    channels through the existing signal-correlation model.
 
 ## Permanent outputs
 
