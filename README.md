@@ -89,6 +89,7 @@ Magnetics and reconstruction:
 - [Equilibrium reconstruction](docs/reconstruction.md)
 - [Axisymmetric free-boundary equilibria](docs/axisymmetric-free-boundary.md) (design)
 - [MSE](docs/mse.md), [sensor sets](docs/sensor-sets.md)
+- [Impurity flow](docs/impurity-flow.md): radial electric field and poloidal-flow coefficient from Doppler velocities
 - [Field lines and islands](docs/islands.md): axis, O and X points, island width and phase
 
 Recorded signals and inference:
