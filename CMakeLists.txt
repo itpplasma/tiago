@@ -334,6 +334,7 @@ add_library(tiago_inference STATIC
     src/inference/source_line_field.f90
     src/inference/axisym_free_boundary.f90
     src/inference/axisym_joint.f90
+    src/inference/impurity_flow.f90
     src/inference/profile_inputs.f90)
 set_target_properties(tiago_inference PROPERTIES
     Fortran_STANDARD 2018
@@ -347,6 +348,8 @@ endif()
 add_executable(tiago_axisym_fit src/cli/tiago_axisym_fit.f90)
 target_link_libraries(tiago_axisym_fit PRIVATE tiago_inference)
 
+add_executable(tiago_impurity_flow src/cli/tiago_impurity_flow.f90)
+target_link_libraries(tiago_impurity_flow PRIVATE tiago_inference)
 add_executable(tiago_bootstrap src/cli/tiago_bootstrap.f90)
 target_link_libraries(tiago_bootstrap PRIVATE tiago_solver)
 
@@ -711,6 +714,11 @@ add_test(NAME tiago_bootstrap_reference COMMAND ${Python3_EXECUTABLE}
     ${TIAGO_SOURCE_DIR}/tests/data/freegs/test_tokamak_bootstrap.csv
     $<TARGET_FILE:tiago_axisym_fit> ${TIAGO_SOURCE_DIR}/tests/data/freegs/test_tokamak.machine
     ${TIAGO_BINARY_DIR}/tests/bootstrap_reference)
+
+add_executable(test_impurity_flow tests/test_impurity_flow.f90)
+target_link_libraries(test_impurity_flow PRIVATE tiago_inference)
+add_test(NAME tiago_impurity_flow COMMAND $<TARGET_FILE:test_impurity_flow>
+    ${TIAGO_SOURCE_DIR}/tests/data/analytic/e2.geqdsk)
 
 add_executable(test_axisym_joint tests/test_axisym_joint.f90)
 target_link_libraries(test_axisym_joint PRIVATE tiago_inference)
