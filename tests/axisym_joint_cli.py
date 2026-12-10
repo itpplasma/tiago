@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import math
+import re
 
 exe, geqdsk, machine, stub, work = sys.argv[1:6]
 work = Path(work)
@@ -153,6 +154,17 @@ for k, (er, kn) in enumerate(zip(truth_er, truth_kn), start=1):
 if not fitted["ER(2)"][1] < 0.2 * truth_er[1]:
     print("ER(2) not constrained by the velocities")
     failures += 1
+# A restart from flow_fit_parameters.csv starts every parameter and latent at its MAP.
+text = (work / "flow_fit.nml").read_text().replace(str(work / "flow_fit"), str(work / "flow_restart"))
+text = re.sub(r"max_iterations = \d+", "max_iterations = 0", text)
+(work / "flow_restart.nml").write_text(text.replace("/\n", f" restart = '{work / 'flow_fit_parameters.csv'}',\n/\n"))
+subprocess.run([exe, str(work / "flow_restart.nml")], check=True, capture_output=True)
+for old, new in zip(csv.DictReader(open(work / "flow_fit_parameters.csv")),
+                    csv.DictReader(open(work / "flow_restart_parameters.csv")), strict=True):
+    if old["name"] != new["name"] or not math.isclose(float(new["start"]), float(old["value"]),
+                                                      rel_tol=1e-10, abs_tol=1e-12):
+        print(f"restart: {new['name']} starts at {new['start']}, MAP {old['name']} {old['value']}")
+        failures += 1
 if len(list(csv.DictReader(open(work / "flow_fit_flow.csv")))) != 99:
     print("flow_fit_flow.csv does not hold 99 radii")
     failures += 1
