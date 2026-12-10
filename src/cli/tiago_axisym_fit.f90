@@ -27,6 +27,12 @@ program tiago_axisym_fit
     !!   prior_table, breakpoints(k), z_imp, sigma_f(3), l_core, l_edge, s0, sw
     !!   align_sigma(g), cal_sigma(g), model_rel(g), chord_cal_sigma, chord_model_rel
     !!   pressure_psin(j), pressure_sigma(j)  labels and sd [Pa] of the rows p_eq - p_kin
+    !!   velocities                       impurity Doppler velocities of a joint fit, CSV
+    !!                                    group,R,Z,l_R,l_phi,l_Z,value,sigma [m, m/s]
+    !!                                    (docs/impurity-flow.md), with the flow latents
+    !!   flow_charge, flow_knots(k), er_mean(k), er_sd(k), kn_mean(k), kn_sd(k),
+    !!   an_mean, an_sd, offset_sd(g)     their charge, knots in psi_N and Gaussian priors
+    !!                                    as in tiago_impurity_flow
     !! /
     !!
     !! Writes <output>_parameters.csv (MAP, local standard deviation, start),
@@ -37,7 +43,12 @@ program tiago_axisym_fit
     !! <output>_parameters.csv, <output>_profile_signals.csv (slot, measured,
     !! predicted with calibration, sigma) and <output>_profiles.csv (n_e, T_e,
     !! T_i, p and their Laplace sd on 101 values of s); its predict mode writes
-    !! the profile signals at the prior mean.
+    !! the profile signals at the prior mean. With velocities, the flow latents
+    !! ER(k), KN(k), AN, OFFSET(g) join <output>_parameters.csv, and
+    !! <output>_flow.csv (psin, R, E_r, k_N and their sd at the outboard
+    !! midplane of the MAP equilibrium) and <output>_flow_signals.csv (group,
+    !! measured, predicted, sigma) are written, the latter also in predict mode
+    !! at the prior mean.
     use, intrinsic :: iso_fortran_env, only: dp => real64, int64, error_unit
     use fortnum_status, only: fortnum_status_t
     use fortnum_rng, only: rng_t, rng_seed, rng_normal
@@ -54,7 +65,7 @@ program tiago_axisym_fit
 
     integer, parameter :: mp = 64, mk = 32, mg = 16
     character(len=1024) :: machine, provider, workdir, measurements, output, nml, predict_geqdsk, initial, &
-        mse_channels, probes_file, chords_file, prior_table
+        mse_channels, probes_file, chords_file, prior_table, velocities
     character(len=16) :: profile
     character(len=32) :: parameters(mp)
     integer :: nx, ny, max_iterations, draws, seed, nknots, provider_jobs
@@ -64,7 +75,8 @@ program tiago_axisym_fit
     real(dp) :: start_values(mp), parameter_scale(mp), prior_values(mp), prior_sigma(mp)
     real(dp) :: breakpoints(mk), z_imp, sigma_f(3), l_core, l_edge, s0, sw, align_sigma(mg), &
         cal_sigma(mg), model_rel(mg), chord_cal_sigma, chord_model_rel, pressure_psin(mk), &
-        pressure_sigma(mk)
+        pressure_sigma(mk), flow_charge, flow_knots(mk), er_mean(mk), er_sd(mk), kn_mean(mk), &
+        kn_sd(mk), an_mean, an_sd, offset_sd(mg)
     namelist /axisym_fit/ machine, provider, workdir, measurements, output, nx, ny, &
         rmin, rmax, zmin, zmax, tolerance, fvac, alpha_m, alpha_n, coil_current, &
         plasma_current, pressure_axis, profile, knot_psin, pprime_knot, ffprime_knot, &
@@ -72,7 +84,8 @@ program tiago_axisym_fit
         max_iterations, fd_relative, draws, seed, edge_psin, predict_geqdsk, initial, mse_channels, &
         probes_file, chords_file, prior_table, breakpoints, z_imp, sigma_f, l_core, l_edge, s0, sw, &
         align_sigma, cal_sigma, model_rel, chord_cal_sigma, chord_model_rel, pressure_psin, &
-        pressure_sigma, provider_jobs
+        pressure_sigma, provider_jobs, velocities, flow_charge, flow_knots, er_mean, er_sd, kn_mean, &
+        kn_sd, an_mean, an_sd, offset_sd
 
     type(axisym_free_boundary_t), target :: model
     type(axisym_joint_t), target :: joint
@@ -142,6 +155,16 @@ program tiago_axisym_fit
     chord_model_rel = 0
     pressure_psin = -1
     pressure_sigma = 0
+    velocities = ''
+    flow_charge = 7
+    flow_knots = -1
+    er_mean = huge(1.0_dp)
+    er_sd = huge(1.0_dp)
+    kn_mean = huge(1.0_dp)
+    kn_sd = huge(1.0_dp)
+    an_mean = 1
+    an_sd = 1
+    offset_sd = 0
     call get_command_argument(1, nml)
     if (len_trim(nml) == 0) error stop 'usage: tiago_axisym_fit input.nml'
     open(newunit=unit, file=trim(nml), status='old', action='read')
@@ -188,6 +211,8 @@ program tiago_axisym_fit
     call read_measurements(trim(measurements))
     joint_mode = len_trim(probes_file) > 0 .or. len_trim(chords_file) > 0
     fb => model
+    if (len_trim(velocities) > 0 .and. .not. joint_mode) &
+        error stop 'velocities need the joint fit (probes_file or chords_file)'
     if (joint_mode) then
         call setup_joint()
         fb => joint%fb
@@ -207,7 +232,7 @@ program tiago_axisym_fit
     end do
     if (joint_mode) then
         ! profile latents start at their prior mean
-        theta = [theta, [(0.0_dp, k = 1, joint%pp%n)]]
+        theta = [theta, [(0.0_dp, k = 1, joint%pp%n + joint%n_flow())]]
         start = theta
         call map_fit(joint, theta, max_iterations, steps, message, conv)
     else
@@ -231,6 +256,15 @@ program tiago_axisym_fit
             sqrt(lap%cov(k, k)) * fb%scale(k), start(k) * fb%scale(k)
     end do
     do k = n + 1, size(theta)
+        if (joint_mode) then
+            if (k > n + joint%pp%n) then
+                d = joint%flow_free(k - n - joint%pp%n)
+                write(unit, '(A,3(",",ES24.16))') trim(flow_name(d)), &
+                    joint%flow_mean(d) + joint%flow_sd(d) * theta(k), &
+                    joint%flow_sd(d) * sqrt(lap%cov(k, k)), joint%flow_mean(d) + joint%flow_sd(d) * start(k)
+                cycle
+            end if
+        end if
         write(suffix, '(A,I0,A)') 'LATENT(', k - n, ')'
         write(unit, '(A,3(",",ES24.16))') trim(suffix), theta(k), sqrt(lap%cov(k, k)), start(k)
     end do
@@ -244,6 +278,10 @@ program tiago_axisym_fit
         joint%pp%eq = eq
         call write_profile_signals(theta(n + 1:))
         call write_profiles()
+        if (joint%n_flow() > 0) then
+            call write_flow_signals(theta, eq)
+            call write_flow()
+        end if
     end if
     open(newunit=unit, file=trim(output)//'_signals.csv', status='replace')
     write(unit, '(A)') 'label,measured,predicted,sigma'
@@ -298,7 +336,127 @@ contains
         joint%p_psin = pack(pressure_psin, pressure_psin >= 0)
         joint%p_sigma = pressure_sigma(:size(joint%p_psin))
         if (any(joint%p_sigma <= 0)) error stop 'pressure_sigma must be positive'
+        if (len_trim(velocities) > 0) call setup_flow()
     end subroutine setup_joint
+
+    subroutine setup_flow()
+        !! Velocity rows and the prior of the flow latents.
+        integer :: nk, ng, j
+        nk = count(flow_knots >= 0)
+        if (nk < 1) error stop 'velocities need flow_knots'
+        joint%flow%knots = flow_knots(:nk)
+        joint%flow%charge = flow_charge
+        joint%v_obs = read_table(trim(velocities), 8)
+        ng = nint(maxval(joint%v_obs(:, 1)))
+        if (ng > mg .or. minval(joint%v_obs(:, 1)) < 1) error stop 'velocity groups 1..16'
+        joint%flow%n_groups = ng
+        joint%flow_mean = [fill(er_mean, nk, 0.0_dp), fill(kn_mean, nk, 0.0_dp), an_mean, &
+            (0.0_dp, j = 1, ng)]
+        joint%flow_sd = [fill(er_sd, nk, 5.0e4_dp), fill(kn_sd, nk, 3.0_dp), an_sd, &
+            (max(offset_sd(j), 0.0_dp), j = 1, ng)]
+        ! latents with zero prior sd (groups without an offset, a fixed a_n) stay at their mean
+        joint%flow_free = pack([(j, j = 1, size(joint%flow_sd))], joint%flow_sd > 0)
+    end subroutine setup_flow
+
+    subroutine write_flow_signals(t, given)
+        !! Measured and predicted impurity velocities at the latents t in given.
+        real(dp), intent(in) :: t(:)
+        type(geqdsk_plasma_t), intent(in) :: given
+        real(dp) :: v(size(joint%v_obs, 1))
+        integer :: u, i, nl
+        nl = n + joint%pp%n
+        call joint%velocities(t(n + 1:), joint%flow_latents(t(nl + 1:)), given, v)
+        open(newunit=u, file=trim(output)//'_flow_signals.csv', status='replace')
+        write(u, '(A)') 'group,measured,predicted,sigma'
+        do i = 1, size(v)
+            write(u, '(I0,3(",",ES24.16))') nint(joint%v_obs(i, 1)), joint%v_obs(i, 7), v(i), &
+                joint%v_obs(i, 8)
+        end do
+        close(u)
+    end subroutine write_flow_signals
+
+    subroutine write_flow()
+        !! E_r and k_N with their Laplace sd at the outboard midplane of the MAP.
+        real(dp), allocatable :: x(:), cov(:, :)
+        real(dp) :: r, er, esd, kn, ksd, psin
+        integer :: u, i, nl
+        integer, allocatable :: idx(:)
+        nl = n + joint%pp%n
+        x = joint%flow_latents(theta(nl + 1:))
+        allocate(cov(size(x), size(x)))
+        cov = 0
+        idx = joint%flow_free
+        do i = 1, size(idx)
+            cov(idx, idx(i)) = joint%flow_sd(idx) * joint%flow_sd(idx(i)) * lap%cov(nl + 1:, nl + i)
+        end do
+        open(newunit=u, file=trim(output)//'_flow.csv', status='replace')
+        write(u, '(A)') 'psin,R,er,er_sd,kn,kn_sd'
+        do i = 1, 99
+            psin = 0.01_dp * i
+            call joint%flow%outboard(psin, x, cov, r, er, esd, kn, ksd)
+            write(u, '(6(ES24.16,:,","))') psin, r, er, esd, kn, ksd
+        end do
+        close(u)
+    end subroutine write_flow
+
+    function flow_name(j) result(name)
+        integer, intent(in) :: j
+        character(len=32) :: name
+        integer :: nk
+        nk = size(joint%flow%knots)
+        if (j <= nk) then
+            write(name, '(A,I0,A)') 'ER(', j, ')'
+        else if (j <= 2 * nk) then
+            write(name, '(A,I0,A)') 'KN(', j - nk, ')'
+        else if (j == 2 * nk + 1) then
+            name = 'AN'
+        else
+            write(name, '(A,I0,A)') 'OFFSET(', j - 2 * nk - 1, ')'
+        end if
+    end function flow_name
+
+    function fill(v, k, default) result(out)
+        !! The first k entries of v, one given value repeated, or the default.
+        real(dp), intent(in) :: v(:), default
+        integer, intent(in) :: k
+        real(dp) :: out(k)
+        integer :: given
+        given = count(v /= huge(1.0_dp))
+        if (given == 0) then
+            out = default
+        else if (given == 1) then
+            out = v(1)
+        else if (given >= k) then
+            out = v(:k)
+        else
+            error stop 'give one flow prior value or one per knot'
+        end if
+    end function fill
+
+    function read_table(path, ncol) result(t)
+        !! CSV with one header line and ncol numeric columns.
+        character(*), intent(in) :: path
+        integer, intent(in) :: ncol
+        real(dp), allocatable :: t(:, :)
+        real(dp) :: row(ncol)
+        integer :: u, ios, k
+        open(newunit=u, file=path, status='old', action='read')
+        read(u, *)
+        k = 0
+        do
+            read(u, *, iostat=ios) row
+            if (ios /= 0) exit
+            k = k + 1
+        end do
+        allocate(t(k, ncol))
+        rewind(u)
+        read(u, *)
+        do k = 1, size(t, 1)
+            read(u, *) t(k, :)
+        end do
+        close(u)
+    end function read_table
+
 
     subroutine write_profile_signals(zp)
         !! Calibrated predictions of every profile slot at the latents zp in
@@ -370,6 +528,8 @@ contains
         if (joint_mode) then
             joint%pp%eq = given
             call write_profile_signals([(0.0_dp, k = 1, joint%pp%n)])
+            if (joint%n_flow() > 0) &
+                call write_flow_signals([(0.0_dp, k = 1, n + joint%pp%n + joint%n_flow())], given)
         end if
         write(*, '(A,ES14.6,A)') 'plasma current of the G-EQDSK: ', sum(wp), ' A'
         open(newunit=unit, file=trim(output)//'_signals.csv', status='replace')

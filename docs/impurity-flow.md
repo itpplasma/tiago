@@ -90,6 +90,32 @@ Outputs: `<output>_latents.csv` (prior and posterior mean and sd),
 at the outboard midplane on `grid` values of `psi_N`) and
 `<output>_predictions.csv`.
 
+## Joint free-boundary fit
+
+With `velocities` in its namelist, `tiago_axisym_fit` fits the same latents
+jointly with the free-boundary equilibrium and the kinetic profiles
+([axisymmetric free boundary](axisymmetric-free-boundary.md#joint-fit-with-the-kinetic-profiles)).
+The geometry comes from the solved equilibrium of each evaluation, and `T`,
+`dT/dpsi_N` and `dln n_e/dpsi_N` from the profile latents `T_i(s)` and
+`n_e(s)` at the toroidal-flux label `s(psi_N)` of the measurement point, so
+the velocities also constrain `T_i`. A point outside the plasma takes
+`psi_N = 1 - 1e-6`. The keys `flow_charge`, `flow_knots`, `er_mean`, `er_sd`,
+`kn_mean`, `kn_sd`, `an_mean`, `an_sd` and `offset_sd` are those of the
+command line above. The fitted latents are the ones with prior sd above zero,
+whitened by their prior. The velocity rows and the flow prior rows follow the
+pressure rows, and their columns for profile and flow latents are central
+differences in the fixed equilibrium. Outputs: the latents `ER(k)`, `KN(k)`,
+`AN`, `OFFSET(g)` in `<output>_parameters.csv`, `<output>_flow.csv` (`E_r`,
+`k_N` and their Laplace sd at the outboard midplane of the MAP equilibrium)
+and `<output>_flow_signals.csv`. Predict mode writes the velocities at the
+prior mean.
+
+`tests/test_axisym_joint.f90` checks Eq. (4) at the outboard midplane with
+`T_i` of the profiles to `1e-6` and the flow columns against central
+differences. `tests/axisym_joint_cli.py` recovers planted `E_r` and `k_N` on
+three knots from 30 velocities with 1 km/s noise within three posterior sd,
+`E_r` to 1 %.
+
 ## Test
 
 `tests/test_impurity_flow.f90` (CTest `tiago_impurity_flow`) on the analytic

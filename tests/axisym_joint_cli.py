@@ -8,7 +8,9 @@ Predict mode writes n_e and T_e at 12 outboard points from known profiles
 the MAP profiles must recover the known ones within three Laplace sd or 2 %
 at s = 0.05 ... 0.2, where the probes are and the sd is below 5 %, and the
 profile tables and the edge table of the MAP and two draws, solved by two
-provider processes, must be written.
+provider processes, must be written. Impurity velocities predicted at planted
+E_r and k_N on three knots, with 1 km/s noise, must give them back within three
+Laplace sd, with E_r at the middle knot to better than 20 %.
 """
 import csv
 import subprocess
@@ -103,6 +105,56 @@ if len(list(csv.DictReader(open(work / "fit_profile_signals.csv")))) != 24:
 samples = {r["sample"] for r in csv.DictReader(open(work / "fit_edge.csv"))}
 if samples != {"0", "1", "2"}:
     print(f"fit_edge.csv holds samples {sorted(samples)}, not the MAP and two draws")
+    failures += 1
+
+# Flow latents: velocities predicted at the planted E_r and k_N (prior mean in
+# predict mode) with the known T_i, fitted from a zero prior mean.
+truth_er, truth_kn = [1.5e4, 2.5e4, 1.0e4], [0.8, -0.5, 1.2]
+
+
+def velocities(path, values=None):
+    rows = [(1, 1.31 + 0.14 * i / 9, 0.04, 0, 1, 0) for i in range(10)]
+    rows += [(2, 1.31 + 0.14 * i / 9, 0.04, 0, 0, 1) for i in range(10)]
+    rows += [(1, 1.12 + 0.12 * i / 9, 0.04, 0, 1, 0) for i in range(10)]
+    with open(path, "w") as fh:
+        fh.write("group,R,Z,l_R,l_phi,l_Z,value,sigma\n")
+        for k, (g, r, z, lr, lp, lz) in enumerate(rows):
+            v = values[k] if values else 0.0
+            fh.write(f"{g},{r},{z},{lr},{lp},{lz},{v},1e3\n")
+
+
+def flow_namelist(path, predict):
+    text = (work / "fit.nml").read_text().replace("/\n", "")
+    text = text.replace(str(work / "fit"), str(work / ("flow_predict" if predict else "flow_fit")))
+    text = text.replace(str(work / "prior.csv"), str(work / "truth.csv"))
+    mean = (f"er_mean = {', '.join(map(str, truth_er))}, kn_mean = {', '.join(map(str, truth_kn))},"
+            if predict else "er_mean = 0, kn_mean = 0,")
+    path.write_text(text + f""" velocities = '{work / "velocities.csv"}', flow_knots = 0.02, 0.1, 0.3,
+ {mean} er_sd = 5e4, kn_sd = 3, an_mean = 1, an_sd = 0, offset_sd = 2e3, 0,
+ {"predict_geqdsk = '" + geqdsk + "'," if predict else ""}
+/
+""")
+
+
+velocities(work / "velocities.csv")
+flow_namelist(work / "flow_predict.nml", True)
+subprocess.run([exe, str(work / "flow_predict.nml")], check=True, capture_output=True)
+pred = [float(r["predicted"]) for r in csv.DictReader(open(work / "flow_predict_flow_signals.csv"))]
+velocities(work / "velocities.csv", [v + 1e3 * math.sin(2.3 * k) for k, v in enumerate(pred)])
+flow_namelist(work / "flow_fit.nml", False)
+subprocess.run([exe, str(work / "flow_fit.nml")], check=True, capture_output=True)
+fitted = {r["name"]: (float(r["value"]), float(r["sd"])) for r in csv.DictReader(open(work / "flow_fit_parameters.csv"))}
+for k, (er, kn) in enumerate(zip(truth_er, truth_kn), start=1):
+    for name, t in ((f"ER({k})", er), (f"KN({k})", kn)):
+        v, sd = fitted[name]
+        print(f"{name}: {v:.4g} +- {sd:.3g}, planted {t:.4g}")
+        if abs(v - t) > 3 * sd:
+            failures += 1
+if not fitted["ER(2)"][1] < 0.2 * truth_er[1]:
+    print("ER(2) not constrained by the velocities")
+    failures += 1
+if len(list(csv.DictReader(open(work / "flow_fit_flow.csv")))) != 99:
+    print("flow_fit_flow.csv does not hold 99 radii")
     failures += 1
 print(f"{failures} failures")
 sys.exit(1 if failures else 0)

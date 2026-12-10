@@ -401,6 +401,10 @@ and writes `<output>_profile_signals.csv` and `<output>_profiles.csv`. In
 predict mode it writes the profile signals at the prior mean, for synthetic
 data.
 
+With `velocities`, the radial electric field and the poloidal-flow
+coefficient of an impurity join the latents and its Doppler velocities the
+rows, with `T_i` and `n_e` of the profiles ([impurity flow](impurity-flow.md#joint-free-boundary-fit)).
+
 `tests/test_axisym_joint.f90` checks the residual layout, (7) and the profile
 columns against central differences (largest difference `3e-10` of the
 largest entry) with a provider stand-in that returns one G-EQDSK.
