@@ -2,8 +2,9 @@
 
 Usage: axisym_fit.py TIAGO_AXISYM_FIT PYTHON PROVIDER MACHINE WORKDIR
 
-Plants p' and F F' knots, solves with the provider, predicts the sensors and
-three pressure rows with `predict_geqdsk`, then fits, starting every solve
+Plants p' and F F' knots with the toroidal field along -phi, checks the sign
+of the written F, solves with the provider, predicts the sensors and three
+pressure rows with `predict_geqdsk`, then fits, starting every solve
 from the planted plasma flux, plasma current, coil
 currents (measured to 1 %) and four knot values from a perturbed start, and
 draws three Laplace samples. Checks recovery within two local standard
@@ -13,6 +14,8 @@ import csv
 import subprocess
 import sys
 from pathlib import Path
+
+import freeqdsk.geqdsk
 
 exe, python, provider, machine, work = sys.argv[1:6]
 work = Path(work)
@@ -42,7 +45,7 @@ def namelist(path, predict, start):
     path.write_text(f"""&axisym_fit
  machine = '{machine}', provider = '{command}', workdir = '{work / "solve"}',
  measurements = '{work / "measurements.csv"}', output = '{work / ("predict" if predict else "fit")}',
- nx = 65, ny = 65, fvac = 2.0, tolerance = 3e-6, coil_current = {lst(currents)}, plasma_current = 2e5,
+ nx = 65, ny = 65, fvac = -2.0, tolerance = 3e-6, coil_current = {lst(currents)}, plasma_current = 2e5,
  profile = 'knots', knot_psin = {lst(knots)}, pprime_knot = {lst(pprime)},
  ffprime_knot = {lst(ffprime)},
  parameters = {", ".join(repr(n) for n in names)},
@@ -60,12 +63,17 @@ request = work / "truth.txt"
 request.write_text("\n".join([
     f"machine = {machine}", "nx = 65", "ny = 65", "rmin = 0.1", "rmax = 2.0",
     "zmin = -1.0", "zmax = 1.0", "tolerance = 1e-7", "plasma_current = 2e5",
-    "pressure_axis = 0", "fvac = 2.0", "profile = knots",
+    "pressure_axis = 0", "fvac = -2.0", "profile = knots",
     "psin_knots = " + ",".join(map(str, knots)),
     "pprime_knots = " + ",".join(map(str, pprime)),
     "ffprime_knots = " + ",".join(map(str, ffprime))]
     + [f"current({g + 1}) = {c}" for g, c in enumerate(currents)]) + "\n")
 subprocess.run(command.split() + [str(request), str(work / "truth.geqdsk")], check=True)
+# B_phi = F / R follows the sign of fvac (here along -phi with I_P along +phi).
+with open(work / "truth.geqdsk") as fh:
+    fpol = freeqdsk.geqdsk.read(fh)["fpol"]
+if not (fpol < 0).all():
+    sys.exit(f"G-EQDSK F has the wrong sign: {fpol[0]:.4f} ... {fpol[-1]:.4f} for fvac = -2")
 
 labels = [line.split()[1] for line in open(machine)
           if line.split() and line.split()[0] in ("flux", "pickup", "rogowski")]
