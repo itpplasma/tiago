@@ -66,6 +66,9 @@ module tiago_axisym_free_boundary
         !> Last Jacobian with the point, step and tolerance it was taken at.
         real(dp), allocatable :: jac_theta(:), jac_saved(:, :)
         real(dp) :: jac_step = 0, jac_tolerance = 0
+        !> Point of the last converged solve of fb_signals, whose plasma flux
+        !> is <workdir>/near.psi.npy.
+        real(dp), allocatable :: near_theta(:)
     contains
         procedure :: residual => fb_residual
         procedure :: jacobian => fb_jacobian
@@ -161,22 +164,29 @@ contains
         end do
         if (.not. ok) return
         call keep_initial(self, output)
+        call execute_command_line('cp '//output//'.psi.npy '//self%workdir//'/near.psi.npy')
+        self%near_theta = theta
         s = self%predict(solved, current)
         if (present(eq)) eq = solved
     end subroutine fb_signals
 
-    subroutine fb_solve_points(self, thetas, ok, eqs)
+    subroutine fb_solve_points(self, thetas, ok, eqs, center)
         !! Equilibria of the columns of thetas, solved in the directories
         !! <workdir>/p<j> by up to `jobs` provider processes at a time, with
         !! the retries of fb_signals: once more, then from the provider's own
-        !! initial flux. <workdir>/p<j>/equilibrium.geqdsk holds solution j.
+        !! initial flux. When the points are steps around center and
+        !! fb_signals last solved center, a continuation from the flux of
+        !! center comes before the provider's own initial flux.
+        !! <workdir>/p<j>/equilibrium.geqdsk holds solution j.
         class(axisym_free_boundary_t), intent(inout) :: self
         real(dp), intent(in) :: thetas(:, :)
         logical, allocatable, intent(out) :: ok(:)
         type(geqdsk_plasma_t), allocatable, intent(out) :: eqs(:)
+        real(dp), intent(in), optional :: center(:)
         character(len=:), allocatable :: message, list, runner, output
         character(len=32) :: jtext
-        integer :: m, j, unit, attempt, ierr
+        integer :: m, j, unit, attempt, ierr, attempts
+        logical :: near
         m = size(thetas, 2)
         allocate(ok(m), eqs(m))
         ok = .false.
@@ -188,16 +198,23 @@ contains
         write(unit, '(A)') self%command//' "$1/request.txt" "$1/equilibrium.geqdsk" ' &
             //'> "$1/provider.log" 2>&1'
         close(unit)
+        near = .false.
+        if (present(center) .and. allocated(self%near_theta)) then
+            if (size(center) == size(self%near_theta)) near = all(center == self%near_theta)
+        end if
+        attempts = merge(4, 3, near)
         do j = 1, m
             call execute_command_line('mkdir -p '//point_dir(j))
             call write_request(self, point_dir(j)//'/request.txt', .true., thetas(:, j))
         end do
-        do attempt = 1, 3
+        do attempt = 1, attempts
             open(newunit=unit, file=list, status='replace', action='write')
             do j = 1, m
                 if (ok(j)) cycle
-                if (attempt == 3) call write_request(self, point_dir(j)//'/request.txt', .false., &
-                    thetas(:, j))
+                if (near .and. attempt == 3) call write_request(self, point_dir(j)//'/request.txt', &
+                    .true., thetas(:, j), self%workdir//'/near.psi.npy')
+                if (attempt == attempts) call write_request(self, point_dir(j)//'/request.txt', &
+                    .false., thetas(:, j))
                 write(unit, '(A)') point_dir(j)
                 self%solves = self%solves + 1
             end do
@@ -240,11 +257,14 @@ contains
         call execute_command_line('cp '//output//'.psi.npy '//self%initial)
     end subroutine keep_initial
 
-    subroutine write_request(self, path, use_initial, theta)
+    subroutine write_request(self, path, use_initial, theta, start)
+        !! Request at theta, starting from the flux start, else from the fit's
+        !! initial flux with use_initial, else from the provider's own.
         type(axisym_free_boundary_t), intent(in) :: self
         character(*), intent(in) :: path
         logical, intent(in) :: use_initial
         real(dp), intent(in) :: theta(:)
+        character(*), intent(in), optional :: start
         real(dp), allocatable :: current(:), pk(:), fk(:)
         real(dp) :: ip, paxis
         integer :: unit, i
@@ -263,7 +283,9 @@ contains
         write(unit, '(A,ES24.16)') 'alpha_n = ', self%alpha_n
         write(unit, '(A,ES24.16)') 'plasma_current = ', ip
         write(unit, '(A,ES24.16)') 'pressure_axis = ', paxis
-        if (allocated(self%initial) .and. use_initial) then
+        if (present(start)) then
+            write(unit, '(A)') 'initial = '//start
+        else if (allocated(self%initial) .and. use_initial) then
             if (len(self%initial) > 0) write(unit, '(A)') 'initial = '//self%initial
         end if
         if (allocated(self%profile)) then
@@ -383,7 +405,7 @@ contains
         do attempt = 1, 3
             pending = .not. done
             t = fd_points(theta, h, done)
-            call self%solve_points(t, ok, eqs)
+            call self%solve_points(t, ok, eqs, theta)
             j = 0
             do k = 1, n
                 if (.not. pending(k)) cycle

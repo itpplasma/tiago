@@ -251,7 +251,7 @@ contains
         do attempt = 1, 3
             pending = .not. done
             t = fd_points(theta(:nf), h, done)
-            call self%fb%solve_points(t, ok, eqs)
+            call self%fb%solve_points(t, ok, eqs, theta(:nf))
             j = 0
             do k = 1, nf
                 if (.not. pending(k)) cycle
