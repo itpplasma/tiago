@@ -30,6 +30,7 @@ module tiago_impurity_flow
         procedure :: midplane => flow_midplane
         procedure :: n_latents => flow_n_latents
         procedure :: design => flow_design
+        procedure :: design_at => flow_design_at
         procedure :: velocity => flow_velocity
         procedure :: outboard => flow_outboard
     end type impurity_flow_t
@@ -74,16 +75,25 @@ contains
         real(dp), intent(in) :: r, z, l(3)
         integer, intent(in) :: group
         real(dp), intent(out) :: row(:), c0
-        real(dp) :: psin, a, c, b(3), h(size(self%knots)), dpsi, t, dt, dlnn, g, bphi, rot, par, rout
-        integer :: nk
-        nk = size(self%knots)
+        real(dp) :: psin, a, c
         call self%eq%label(r, z, psin, a, c)
         if (psin <= 0 .or. psin >= 1) error stop 'impurity_flow: point outside the plasma'
+        call self%design_at(r, z, l, group, psin, interp(self%p_psin, self%p_t, psin), &
+            interp(self%p_psin, self%p_dt, psin), interp(self%p_psin, self%p_dlnn, psin), row, c0)
+    end subroutine flow_design
+
+    subroutine flow_design_at(self, r, z, l, group, psin, t, dt, dlnn, row, c0)
+        !! flow_design with the label psin of the point and T [eV],
+        !! dT/dpsi_N [eV] and dln n_e/dpsi_N there given by the caller.
+        class(impurity_flow_t), intent(in) :: self
+        real(dp), intent(in) :: r, z, l(3), psin, t, dt, dlnn
+        integer, intent(in) :: group
+        real(dp), intent(out) :: row(:), c0
+        real(dp) :: b(3), h(size(self%knots)), dpsi, g, bphi, rot, par, rout
+        integer :: nk
+        nk = size(self%knots)
         call self%eq%field(r, z, b)
         dpsi = self%eq%psi_b - self%eq%psi_axis
-        t = interp(self%p_psin, self%p_t, psin)
-        dt = interp(self%p_psin, self%p_dt, psin)
-        dlnn = interp(self%p_psin, self%p_dlnn, psin)
         call self%midplane(psin, rout, g, bphi)
         h = hats(self%knots, psin)
         rot = r * l(2) / dpsi
@@ -94,7 +104,7 @@ contains
         row(2 * nk + 1) = rot * t * dlnn / self%charge
         row(2 * nk + 1 + group) = 1
         c0 = rot * dt / self%charge
-    end subroutine flow_design
+    end subroutine flow_design_at
 
     function flow_velocity(self, r, z, theta) result(v)
         !! Velocity (v_R, v_phi, v_Z) [m/s] at (r, z) for the latents theta.
