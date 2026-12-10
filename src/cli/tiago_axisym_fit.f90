@@ -22,6 +22,8 @@ program tiago_axisym_fit
     !!   output                           prefix of the result files
     !!   predict_geqdsk                   only predict the sensors of this G-EQDSK
     !!   initial                          plasma flux (.npy) every provider solve starts from
+    !!   restart                          <output>_parameters.csv of an earlier fit with the
+    !!                                    same parameters and latents; every value starts there
     !!   probes_file, chords_file         profile diagnostics in the format of docs/joint-fit.md;
     !!                                    either one makes the fit joint with the kinetic profiles
     !!   prior_table, breakpoints(k), z_imp, sigma_f(3), l_core, l_edge, s0, sw
@@ -64,7 +66,7 @@ program tiago_axisym_fit
     implicit none
 
     integer, parameter :: mp = 64, mk = 32, mg = 16
-    character(len=1024) :: machine, provider, workdir, measurements, output, nml, predict_geqdsk, initial, &
+    character(len=1024) :: machine, provider, workdir, measurements, output, nml, predict_geqdsk, initial, restart, &
         mse_channels, probes_file, chords_file, prior_table, velocities
     character(len=16) :: profile
     character(len=32) :: parameters(mp)
@@ -81,7 +83,7 @@ program tiago_axisym_fit
         rmin, rmax, zmin, zmax, tolerance, fvac, alpha_m, alpha_n, coil_current, &
         plasma_current, pressure_axis, profile, knot_psin, pprime_knot, ffprime_knot, &
         parameters, start_values, parameter_scale, prior_values, prior_sigma, &
-        max_iterations, fd_relative, draws, seed, edge_psin, predict_geqdsk, initial, mse_channels, &
+        max_iterations, fd_relative, draws, seed, edge_psin, predict_geqdsk, initial, restart, mse_channels, &
         probes_file, chords_file, prior_table, breakpoints, z_imp, sigma_f, l_core, l_edge, s0, sw, &
         align_sigma, cal_sigma, model_rel, chord_cal_sigma, chord_model_rel, pressure_psin, &
         pressure_sigma, provider_jobs, velocities, flow_charge, flow_knots, er_mean, er_sd, kn_mean, &
@@ -137,6 +139,7 @@ program tiago_axisym_fit
     edge_psin = -1
     predict_geqdsk = ''
     initial = ''
+    restart = ''
     mse_channels = ''
     probes_file = ''
     chords_file = ''
@@ -233,6 +236,7 @@ program tiago_axisym_fit
     if (joint_mode) then
         ! profile latents start at their prior mean
         theta = [theta, [(0.0_dp, k = 1, joint%pp%n + joint%n_flow())]]
+        if (len_trim(restart) > 0) call read_restart(trim(restart), theta)
         start = theta
         call map_fit(joint, theta, max_iterations, steps, message, conv)
     else
@@ -398,6 +402,37 @@ contains
         end do
         close(u)
     end subroutine write_flow
+
+    subroutine read_restart(path, t)
+        !! Latents t from the value column of an earlier <output>_parameters.csv,
+        !! whose rows must name the same parameters and latents in the same order.
+        character(len=*), intent(in) :: path
+        real(dp), intent(inout) :: t(:)
+        character(len=256) :: line, want
+        real(dp) :: value
+        integer :: u, k, c, ios, d
+        open(newunit=u, file=path, status='old', action='read')
+        read(u, '(A)')
+        do k = 1, size(t)
+            read(u, '(A)', iostat=ios) line
+            if (ios /= 0) error stop 'restart: fewer rows than parameters and latents'
+            c = index(line, ',')
+            read(line(c + 1:), *) value
+            if (k <= n) then
+                want = fb%names(k)
+                t(k) = value / fb%scale(k)
+            else if (k > n + joint%pp%n) then
+                d = joint%flow_free(k - n - joint%pp%n)
+                want = flow_name(d)
+                t(k) = (value - joint%flow_mean(d)) / joint%flow_sd(d)
+            else
+                write(want, '(A,I0,A)') 'LATENT(', k - n, ')'
+                t(k) = value
+            end if
+            if (line(:c - 1) /= trim(want)) error stop 'restart: row '//line(:c - 1)//' is not '//trim(want)
+        end do
+        close(u)
+    end subroutine read_restart
 
     function flow_name(j) result(name)
         integer, intent(in) :: j
