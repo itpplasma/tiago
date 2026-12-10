@@ -4,7 +4,9 @@ program test_axisym_joint
     !! request, so the free-boundary columns vanish. Checks the residual layout,
     !! the pressure rows against the G-EQDSK pressure and the kinetic pressure
     !! of the profiles, and the exact profile columns (diagnostic and pressure
-    !! VJPs) against central differences.
+    !! VJPs) against central differences, that the two solves of the
+    !! free-boundary column run at the same time with jobs = 2, and that the
+    !! Jacobian at the same point is reused without solves.
     !! Usage: test_axisym_joint <geqdsk> <machine> <stub provider> <workdir>
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use tiago_axisym_joint, only: axisym_joint_t
@@ -34,6 +36,7 @@ program test_axisym_joint
     if (ierr /= 0) error stop message
     m%fb%command = 'sh '//trim(stub)//' '//trim(gpath)
     m%fb%workdir = trim(work)
+    m%fb%jobs = 2
     call execute_command_line('mkdir -p '//trim(work))
     m%fb%coil_current = [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]
     m%fb%plasma_current = 2.0e5_dp
@@ -90,7 +93,15 @@ program test_axisym_joint
         call close_to(r(nr + np + k), (m%pp%eq%pressure(m%p_psin(k)) - p(k)) / 50.0_dp, &
             1.0e-12_dp, 'pressure row')
     end do
+    ! the stub logs start and end of every solve for the Jacobian's batch
+    m%fb%command = 'TIAGO_STUB_LOG='//trim(work)//'/solves.log sh '//trim(stub)//' '//trim(gpath)
+    call execute_command_line('rm -f '//trim(work)//'/solves.log')
     call m%jacobian(theta, jac)
+    call check(overlap(trim(work)//'/solves.log') == 2, 'the two derivative solves overlap')
+    m%fb%command = 'sh '//trim(stub)//' '//trim(gpath)
+    k = m%fb%solves
+    call m%jacobian(theta, jac)
+    call check(m%fb%solves == k, 'Jacobian at the same point reused')
     ! profile columns against central differences (fixed equilibrium)
     err = 0
     scale = maxval(abs(jac(:, nf + 1:)))
@@ -114,6 +125,24 @@ program test_axisym_joint
     print '(A)', 'axisym joint: all checks passed'
 
 contains
+
+    integer function overlap(path) result(most)
+        !! Largest number of solves running at the same time in the stub log.
+        character(*), intent(in) :: path
+        character(len=8) :: line
+        integer :: u, ios, running
+        most = 0
+        running = 0
+        open(newunit=u, file=path, status='old', action='read')
+        do
+            read(u, '(A)', iostat=ios) line
+            if (ios /= 0) exit
+            if (line == 'start') running = running + 1
+            if (line == 'end') running = running - 1
+            most = max(most, running)
+        end do
+        close(u)
+    end function overlap
 
     subroutine check(condition, what)
         logical, intent(in) :: condition

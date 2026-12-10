@@ -14,14 +14,14 @@ module tiago_axisym_joint
     !! where p_kin = e (n_e T_e + n_i T_i) of the profiles at the toroidal-flux
     !! label s of the solved equilibrium. Free-boundary columns of the Jacobian
     !! are central differences of re-solved equilibria, with the step control
-    !! of tiago_axisym_free_boundary. Profile columns are exact at the
-    !! equilibrium of theta: the diagnostic VJPs of tiago_profile_posterior and
-    !! the pressure VJP of the profiles.
+    !! and the parallel provider processes of tiago_axisym_free_boundary.
+    !! Profile columns are exact at the equilibrium of theta: the diagnostic
+    !! VJPs of tiago_profile_posterior and the pressure VJP of the profiles.
     use, intrinsic :: iso_fortran_env, only: dp => real64, error_unit
     use fortnum_rng, only: rng_t
     use tiago_local_posterior, only: local_posterior_t
     use tiago_geqdsk_plasma, only: geqdsk_plasma_t
-    use tiago_axisym_free_boundary, only: axisym_free_boundary_t
+    use tiago_axisym_free_boundary, only: axisym_free_boundary_t, fd_points
     use tiago_profile_posterior, only: profile_posterior_t
     implicit none
     private
@@ -33,6 +33,9 @@ module tiago_axisym_joint
         type(profile_posterior_t) :: pp
         !> Labels psi_N of the pressure rows and their sd [Pa].
         real(dp), allocatable :: p_psin(:), p_sigma(:)
+        !> Last Jacobian, reused at the same point.
+        real(dp), allocatable :: jac_theta(:), jac_saved(:, :)
+        real(dp) :: jac_step = 0, jac_tolerance = 0
     contains
         procedure :: residual => joint_residual
         procedure :: jacobian => joint_jacobian
@@ -42,6 +45,7 @@ module tiago_axisym_joint
         procedure :: draw_prior => joint_draw_prior
         procedure :: n_fb => joint_n_fb
         procedure :: kinetic_pressure => joint_kinetic_pressure
+        procedure :: rows_at => joint_rows_at
     end type axisym_joint_t
 
 contains
@@ -77,13 +81,25 @@ contains
         real(dp), intent(out) :: r(:)
         logical, intent(out) :: ok
         type(geqdsk_plasma_t) :: eq
-        real(dp), allocatable :: sig(:), s(:), p(:)
+        real(dp), allocatable :: sig(:)
+        call self%fb%signals(theta(:self%n_fb()), sig, ok, eq)
+        if (.not. ok) return
+        call self%rows_at(theta, sig, eq, r, ok)
+    end subroutine joint_residual
+
+    subroutine joint_rows_at(self, theta, sig, eq, r, ok)
+        !! Residual at theta from the signals sig of its solved equilibrium eq,
+        !! which becomes the equilibrium of the profile posterior.
+        class(axisym_joint_t), intent(inout) :: self
+        real(dp), intent(in) :: theta(:), sig(:)
+        type(geqdsk_plasma_t), intent(in) :: eq
+        real(dp), intent(out) :: r(:)
+        logical, intent(out) :: ok
+        real(dp), allocatable :: s(:), p(:)
         integer :: nf, nr, np, k
         nf = self%n_fb()
         nr = self%fb%n_residuals()
         np = self%pp%n_residuals()
-        call self%fb%signals(theta(:nf), sig, ok, eq)
-        if (.not. ok) return
         call self%fb%rows(theta(:nf), sig, r(:nr))
         self%pp%eq = eq
         call self%pp%residual(theta(nf + 1:), r(nr + 1:nr + np), ok)
@@ -92,25 +108,35 @@ contains
         do k = 1, size(p)
             r(nr + np + k) = (eq%pressure(self%p_psin(k)) - p(k)) / self%p_sigma(k)
         end do
-    end subroutine joint_residual
+    end subroutine joint_rows_at
 
     subroutine joint_jacobian(self, theta, jac)
         class(axisym_joint_t), intent(inout) :: self
         real(dp), intent(in) :: theta(:)
         real(dp), allocatable, intent(out) :: jac(:, :)
         type(geqdsk_plasma_t) :: eq0
-        real(dp), allocatable :: r0(:), rp(:), rm(:), t(:), jpp(:, :), s(:), p(:), z_bar(:)
-        real(dp) :: h
-        logical :: ok, okp, okm
-        integer :: nf, nr, np, n, k, attempt
+        type(geqdsk_plasma_t), allocatable :: eqs(:)
+        real(dp), allocatable :: r0(:), rp(:), rm(:), t(:, :), jpp(:, :), s(:), p(:), z_bar(:), h(:)
+        logical, allocatable :: ok(:), done(:), pending(:)
+        logical :: ok0, okp, okm
+        integer :: nf, nr, np, n, k, j, attempt
+        if (allocated(self%jac_theta)) then
+            if (size(self%jac_theta) == size(theta)) then
+                if (all(self%jac_theta == theta) .and. self%jac_step == self%fb%fd_relative &
+                    .and. self%jac_tolerance == self%fb%tolerance) then
+                    jac = self%jac_saved
+                    return
+                end if
+            end if
+        end if
         nf = self%n_fb()
         nr = self%fb%n_residuals()
         np = self%pp%n_residuals()
         n = self%n_residuals()
         allocate(jac(n, size(theta)), r0(n), rp(n), rm(n))
         jac = 0
-        call self%residual(theta, r0, ok)
-        if (.not. ok) error stop 'axisym joint: no equilibrium at the point'
+        call self%residual(theta, r0, ok0)
+        if (.not. ok0) error stop 'axisym joint: no equilibrium at the point'
         eq0 = self%pp%eq
         ! Profile columns at the equilibrium of theta.
         call self%pp%jacobian(theta(nf + 1:), jpp)
@@ -122,31 +148,66 @@ contains
             call self%pp%prof%pressure_vjp(theta(nf + 1:nf + self%pp%n_prof), s(k:k), [1.0_dp], z_bar)
             jac(nr + np + k, nf + 1:nf + self%pp%n_prof) = -z_bar / self%p_sigma(k)
         end do
-        ! Free-boundary columns by re-solved central differences. Where a side
-        ! does not converge, the step shrinks twice by 4, then one side is used.
-        do k = 1, nf
-            h = self%fb%fd_relative * max(abs(theta(k)), 1.0_dp)
-            do attempt = 1, 3
-                t = theta
-                t(k) = theta(k) + h
-                call self%residual(t, rp, okp)
-                t(k) = theta(k) - h
-                call self%residual(t, rm, okm)
-                if (okp .and. okm) exit
-                h = h / 4
+        ! Free-boundary columns by re-solved central differences, both sides of
+        ! every pending column in one batch. Where a side does not converge, the
+        ! step shrinks twice by 4, then one side is used.
+        h = [(self%fb%fd_relative * max(abs(theta(k)), 1.0_dp), k = 1, nf)]
+        allocate(done(nf))
+        done = .false.
+        do attempt = 1, 3
+            pending = .not. done
+            t = fd_points(theta(:nf), h, done)
+            call self%fb%solve_points(t, ok, eqs)
+            j = 0
+            do k = 1, nf
+                if (.not. pending(k)) cycle
+                j = j + 2
+                if (.not. (ok(j - 1) .and. ok(j))) cycle
+                call residual_of(j - 1, rp, okp)
+                call residual_of(j, rm, okm)
+                if (.not. (okp .and. okm)) cycle
+                jac(:, k) = (rp - rm) / (2 * h(k))
+                done(k) = .true.
             end do
-            if (okp .and. okm) then
-                jac(:, k) = (rp - rm) / (2 * h)
-            else if (okp) then
-                jac(:, k) = (rp - r0) / h
+            if (all(done)) exit
+            if (attempt < 3) where (.not. done) h = h / 4
+        end do
+        j = 0
+        do k = 1, nf
+            if (.not. pending(k)) cycle
+            j = j + 2
+            if (done(k)) cycle
+            okp = ok(j - 1)
+            if (okp) call residual_of(j - 1, rp, okp)
+            okm = ok(j)
+            if (okm) call residual_of(j, rm, okm)
+            if (okp) then
+                jac(:, k) = (rp - r0) / h(k)
             else if (okm) then
-                jac(:, k) = (r0 - rm) / h
+                jac(:, k) = (r0 - rm) / h(k)
             else
                 write(error_unit, '(A)') 'axisym joint: no derivative for '//trim(self%fb%names(k))
                 error stop 'axisym joint: derivative solve failed'
             end if
         end do
         self%pp%eq = eq0
+        self%jac_theta = theta
+        self%jac_saved = jac
+        self%jac_step = self%fb%fd_relative
+        self%jac_tolerance = self%fb%tolerance
+    contains
+        subroutine residual_of(i, r, okr)
+            integer, intent(in) :: i
+            real(dp), intent(out) :: r(:)
+            logical, intent(out) :: okr
+            real(dp), allocatable :: tt(:), current(:), pk(:), fk(:), sig(:)
+            real(dp) :: ip, paxis
+            tt = theta
+            tt(:nf) = t(:, i)
+            call self%fb%inputs(t(:, i), current, ip, paxis, pk, fk)
+            sig = self%fb%predict(eqs(i), current)
+            call self%rows_at(tt, sig, eqs(i), r, okr)
+        end subroutine residual_of
     end subroutine joint_jacobian
 
     real(dp) function joint_log_normalization(self) result(v)

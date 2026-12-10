@@ -7,7 +7,8 @@ Predict mode writes n_e and T_e at 12 outboard points from known profiles
 (the prior table). Fitted with 2 % noise from a prior table 30 % too high,
 the MAP profiles must recover the known ones within three Laplace sd or 2 %
 at s = 0.05 ... 0.2, where the probes are and the sd is below 5 %, and the
-profile tables must be written.
+profile tables and the edge table of the MAP and two draws, solved by two
+provider processes, must be written.
 """
 import csv
 import subprocess
@@ -67,6 +68,7 @@ def namelist(path, predict, prior):
  probes_file = '{work / "probes.csv"}', prior_table = '{prior}',
  breakpoints = 0, 0.3, 0.6, 0.85, 0.95, 1.0, z_imp = 6.0, sigma_f = 1.0, 1.0, 1.0,
  model_rel = 0.0, pressure_psin = 0.3, 0.6, pressure_sigma = 1e9, 1e9,
+ provider_jobs = 2, draws = 2, edge_psin = 0.5,
  {"predict_geqdsk = '" + geqdsk + "'," if predict else ""}
 /
 """)
@@ -97,6 +99,10 @@ if not any(n.startswith("LATENT(") for n in names):
     failures += 1
 if len(list(csv.DictReader(open(work / "fit_profile_signals.csv")))) != 24:
     print("fit_profile_signals.csv does not hold the 24 probe signals")
+    failures += 1
+samples = {r["sample"] for r in csv.DictReader(open(work / "fit_edge.csv"))}
+if samples != {"0", "1", "2"}:
+    print(f"fit_edge.csv holds samples {sorted(samples)}, not the MAP and two draws")
     failures += 1
 print(f"{failures} failures")
 sys.exit(1 if failures else 0)

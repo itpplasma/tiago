@@ -16,6 +16,8 @@ program tiago_axisym_fit
     !!   profile ('paxis' or 'knots'), knot_psin(k), pprime_knot(k), ffprime_knot(k)
     !!   parameters(i), start_values(i), parameter_scale(i), prior_values(i), prior_sigma(i)
     !!   max_iterations, fd_relative, draws, seed
+    !!   provider_jobs                    provider processes at a time for the solves of
+    !!                                    a Jacobian and of the draws (default 1)
     !!   edge_psin(j)                     labels of the reported outboard j_phi
     !!   output                           prefix of the result files
     !!   predict_geqdsk                   only predict the sensors of this G-EQDSK
@@ -55,7 +57,7 @@ program tiago_axisym_fit
         mse_channels, probes_file, chords_file, prior_table
     character(len=16) :: profile
     character(len=32) :: parameters(mp)
-    integer :: nx, ny, max_iterations, draws, seed, nknots
+    integer :: nx, ny, max_iterations, draws, seed, nknots, provider_jobs
     real(dp) :: rmin, rmax, zmin, zmax, tolerance, fvac, alpha_m, alpha_n
     real(dp) :: coil_current(mp), plasma_current, pressure_axis, fd_relative
     real(dp) :: knot_psin(mk), pprime_knot(mk), ffprime_knot(mk), edge_psin(16)
@@ -70,18 +72,20 @@ program tiago_axisym_fit
         max_iterations, fd_relative, draws, seed, edge_psin, predict_geqdsk, initial, mse_channels, &
         probes_file, chords_file, prior_table, breakpoints, z_imp, sigma_f, l_core, l_edge, s0, sw, &
         align_sigma, cal_sigma, model_rel, chord_cal_sigma, chord_model_rel, pressure_psin, &
-        pressure_sigma
+        pressure_sigma, provider_jobs
 
     type(axisym_free_boundary_t), target :: model
     type(axisym_joint_t), target :: joint
     type(axisym_free_boundary_t), pointer :: fb
     type(laplace_t) :: lap
     type(geqdsk_plasma_t) :: eq
+    type(geqdsk_plasma_t), allocatable :: eqs(:)
+    logical, allocatable :: oks(:)
     type(rng_t) :: rng
     type(fortnum_status_t) :: status
     character(len=:), allocatable :: message
-    character(len=32) :: suffix
-    real(dp), allocatable :: theta(:), start(:), s(:), z(:), td(:)
+    character(len=32) :: suffix, draw_name
+    real(dp), allocatable :: theta(:), start(:), s(:), z(:), td(:), tds(:, :)
     integer :: unit, ierr, n, ng, ne, k, d, steps
     logical :: ok, conv, joint_mode
 
@@ -116,6 +120,7 @@ program tiago_axisym_fit
     fd_relative = 1.0e-3_dp
     draws = 0
     seed = 1
+    provider_jobs = 1
     edge_psin = -1
     predict_geqdsk = ''
     initial = ''
@@ -170,6 +175,7 @@ program tiago_axisym_fit
     model%ffprime_knot = ffprime_knot(:nknots)
     model%fd_relative = fd_relative
     model%initial = trim(initial)
+    model%jobs = provider_jobs
     n = count(len_trim(parameters) > 0)
     model%names = parameters(:n)
     model%scale = parameter_scale(:n)
@@ -252,21 +258,25 @@ program tiago_axisym_fit
         write(unit, '(A)') 'sample,psin,r,jphi'
         call write_edge(unit, 0, eq)
         call rng_seed(rng, int(seed, int64), status)
-        allocate(z(size(theta)))
+        allocate(z(size(theta)), tds(n, draws))
         do d = 1, draws
             do k = 1, size(theta)
                 call rng_normal(rng, z(k))
             end do
             td = theta + matmul(lap%chol, z)
-            call fb%signals(td(:n), s, ok, eq)
-            if (.not. ok) then
+            tds(:, d) = td(:n)
+        end do
+        call fb%solve_points(tds, oks, eqs)
+        do d = 1, draws
+            if (.not. oks(d)) then
                 write(error_unit, '(A,I0,A)') 'draw ', d, ' did not converge, skipped'
                 cycle
             end if
-            write(suffix, '(A,I4.4,A)') '_draw_', d, '.geqdsk'
-            call execute_command_line('cp '//fb%workdir//'/equilibrium.geqdsk '//trim(output) &
-                //trim(suffix))
-            call write_edge(unit, d, eq)
+            write(suffix, '(A,I0,A)') '/p', d, '/equilibrium.geqdsk'
+            write(draw_name, '(A,I4.4,A)') '_draw_', d, '.geqdsk'
+            call execute_command_line('cp '//fb%workdir//trim(suffix)//' '//trim(output) &
+                //trim(draw_name))
+            call write_edge(unit, d, eqs(d))
         end do
         close(unit)
     end if
