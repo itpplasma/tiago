@@ -310,7 +310,12 @@ equilibrium parameters (`I_g`, `I_P`, profile knots) are re-solved central
 differences, as in the VMEC++ free-boundary path
 ([reconstruction](reconstruction.md#free-boundary-provider)), two solves per
 parameter. Every solve starts from the same plasma flux, so the forward map
-does not depend on the order of the solves. A provider tangent, such as MILCA's derivative of the free-boundary
+does not depend on the order of the solves.
+The two solves of every column are independent. `provider_jobs` in the
+namelist (`jobs` of the model) runs that many provider processes at a time,
+each in its own directory `<workdir>/p<j>`, for the solves of a Jacobian and
+for the Laplace draws. The Jacobian at the end of the fit is the one of the
+last step and is not solved again for the Laplace covariance. A provider tangent, such as MILCA's derivative of the free-boundary
 state with respect to the plasma current, replaces these differences parameter
 by parameter after a check against them.
 

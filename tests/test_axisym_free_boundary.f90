@@ -5,6 +5,7 @@ program test_axisym_free_boundary
     !! currents (0.3 %), 2 % in the plasma current and 20 % in the axis pressure. Checks
     !! that the re-solved derivatives agree at two steps, recovery within two local
     !! standard deviations and to 1e-3 relative, and the Laplace covariance.
+    !! The solves of a Jacobian run as six provider processes.
     !! Usage: test_axisym_free_boundary <machine> <provider command> <workdir>
     use, intrinsic :: iso_fortran_env, only: dp => real64, error_unit
     use tiago_axisym_free_boundary, only: axisym_free_boundary_t
@@ -34,6 +35,7 @@ program test_axisym_free_boundary
     model%workdir = trim(arg)
     call execute_command_line('mkdir -p '//model%workdir)
     model%fvac = 2.0_dp
+    model%jobs = 6
     model%coil_current = truth(1:4)
     model%plasma_current = truth(5)
     model%pressure_axis = truth(6)

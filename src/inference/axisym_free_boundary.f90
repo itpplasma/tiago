@@ -12,7 +12,9 @@ module tiago_axisym_free_boundary
     !! data rows may hold the pressure [Pa] or the outboard-midplane j_phi
     !! [A/m^2] or <j.B> [A T/m^2] at given psi_N, followed by MSE pi-polarization angles [rad]
     !! (docs/mse.md) from the G-EQDSK field. Derivatives are central differences with a cold provider
-    !! solve per side, one-sided where one side does not converge.
+    !! solve per side, one-sided where one side does not converge. The solves of
+    !! one Jacobian run as `jobs` provider processes at a time, each in its own
+    !! directory, and the last Jacobian is reused at the same point.
     use, intrinsic :: iso_fortran_env, only: dp => real64, i32 => int32, error_unit
     use fortnum_rng, only: rng_t, rng_normal
     use tiago_local_posterior, only: local_posterior_t
@@ -23,6 +25,8 @@ module tiago_axisym_free_boundary
     use tiago_mse, only: mse_geometry, mse_angles
     implicit none
     private
+
+    public :: fd_points
 
     real(dp), parameter :: pi = acos(-1.0_dp)
 
@@ -57,6 +61,11 @@ module tiago_axisym_free_boundary
         real(dp), allocatable :: data(:), sigma(:)
         real(dp) :: fd_relative = 1.0e-3_dp
         integer :: solves = 0
+        !> Provider processes running at the same time for independent solves.
+        integer :: jobs = 1
+        !> Last Jacobian with the point, step and tolerance it was taken at.
+        real(dp), allocatable :: jac_theta(:), jac_saved(:, :)
+        real(dp) :: jac_step = 0, jac_tolerance = 0
     contains
         procedure :: residual => fb_residual
         procedure :: jacobian => fb_jacobian
@@ -67,26 +76,25 @@ module tiago_axisym_free_boundary
         procedure :: signals => fb_signals
         procedure :: predict => fb_predict
         procedure :: rows => fb_rows
+        procedure :: inputs => fb_inputs
+        procedure :: solve_points => fb_solve_points
+        procedure :: cached_jacobian => fb_cached_jacobian
+        procedure :: save_jacobian => fb_save_jacobian
     end type axisym_free_boundary_t
 
 contains
 
-    subroutine fb_signals(self, theta, s, ok, eq)
-        !! Sensor signals of the equilibrium at theta.
-        class(axisym_free_boundary_t), intent(inout) :: self
+    subroutine fb_inputs(self, theta, current, ip, paxis, pk, fk)
+        !! Provider inputs at theta: coil currents, plasma current, axis
+        !! pressure and the knot values of p' and F F'.
+        class(axisym_free_boundary_t), intent(in) :: self
         real(dp), intent(in) :: theta(:)
-        real(dp), allocatable, intent(out) :: s(:)
-        logical, intent(out) :: ok
-        type(geqdsk_plasma_t), intent(out), optional :: eq
-        type(geqdsk_plasma_t) :: solved
-        real(dp), allocatable :: current(:), pk(:), fk(:)
-        real(dp) :: ip, paxis
-        character(len=:), allocatable :: message, request, output
-        integer :: k, g, status, ierr, attempt
+        real(dp), allocatable, intent(out) :: current(:), pk(:), fk(:)
+        real(dp), intent(out) :: ip, paxis
+        integer :: k, g
         current = self%coil_current
         ip = self%plasma_current
         paxis = self%pressure_axis
-        if (.not. allocated(self%profile)) self%profile = 'paxis'
         if (allocated(self%pprime_knot)) then
             pk = self%pprime_knot
             fk = self%ffprime_knot
@@ -113,14 +121,30 @@ contains
                 end if
             end associate
         end do
+    end subroutine fb_inputs
+
+    subroutine fb_signals(self, theta, s, ok, eq)
+        !! Sensor signals of the equilibrium at theta, solved in the work
+        !! directory itself (equilibrium.geqdsk).
+        class(axisym_free_boundary_t), intent(inout) :: self
+        real(dp), intent(in) :: theta(:)
+        real(dp), allocatable, intent(out) :: s(:)
+        logical, intent(out) :: ok
+        type(geqdsk_plasma_t), intent(out), optional :: eq
+        type(geqdsk_plasma_t) :: solved
+        real(dp), allocatable :: current(:), pk(:), fk(:)
+        real(dp) :: ip, paxis
+        character(len=:), allocatable :: message, request, output
+        integer :: status, ierr, attempt
+        call self%inputs(theta, current, ip, paxis, pk, fk)
         request = self%workdir//'/request.txt'
         output = self%workdir//'/equilibrium.geqdsk'
-        call write_request(request, .true.)
+        call write_request(self, request, .true., theta)
         ! FreeGSNKE's Newton-Krylov directions are random, so a failed solve
         ! is repeated once, and then once more from the provider's own initial
         ! flux, before the point counts as failed.
         do attempt = 1, 3
-            if (attempt == 3) call write_request(request, .false.)
+            if (attempt == 3) call write_request(self, request, .false., theta)
             call execute_command_line(self%command//' '//request//' '//output, exitstat=status)
             self%solves = self%solves + 1
             ok = status == 0
@@ -136,47 +160,125 @@ contains
             if (ok) exit
         end do
         if (.not. ok) return
-        if (.not. allocated(self%initial)) self%initial = ''
-        if (len(self%initial) == 0) then
-            self%initial = self%workdir//'/initial.psi.npy'
-            call execute_command_line('cp '//output//'.psi.npy '//self%initial)
-        end if
+        call keep_initial(self, output)
         s = self%predict(solved, current)
         if (present(eq)) eq = solved
-    contains
-        subroutine write_request(path, use_initial)
-            character(*), intent(in) :: path
-            logical, intent(in) :: use_initial
-            integer :: unit, i
-            open(newunit=unit, file=path, status='replace', action='write')
-            write(unit, '(A)') 'machine = '//self%machine_path
-            write(unit, '(A,I0)') 'nx = ', self%nx
-            write(unit, '(A,I0)') 'ny = ', self%ny
-            write(unit, '(A,ES24.16)') 'rmin = ', self%rmin
-            write(unit, '(A,ES24.16)') 'rmax = ', self%rmax
-            write(unit, '(A,ES24.16)') 'zmin = ', self%zmin
-            write(unit, '(A,ES24.16)') 'zmax = ', self%zmax
-            write(unit, '(A,ES24.16)') 'tolerance = ', self%tolerance
-            write(unit, '(A,ES24.16)') 'fvac = ', self%fvac
-            write(unit, '(A,ES24.16)') 'alpha_m = ', self%alpha_m
-            write(unit, '(A,ES24.16)') 'alpha_n = ', self%alpha_n
-            write(unit, '(A,ES24.16)') 'plasma_current = ', ip
-            write(unit, '(A,ES24.16)') 'pressure_axis = ', paxis
-            if (allocated(self%initial) .and. use_initial) then
-                if (len(self%initial) > 0) write(unit, '(A)') 'initial = '//self%initial
+    end subroutine fb_signals
+
+    subroutine fb_solve_points(self, thetas, ok, eqs)
+        !! Equilibria of the columns of thetas, solved in the directories
+        !! <workdir>/p<j> by up to `jobs` provider processes at a time, with
+        !! the retries of fb_signals: once more, then from the provider's own
+        !! initial flux. <workdir>/p<j>/equilibrium.geqdsk holds solution j.
+        class(axisym_free_boundary_t), intent(inout) :: self
+        real(dp), intent(in) :: thetas(:, :)
+        logical, allocatable, intent(out) :: ok(:)
+        type(geqdsk_plasma_t), allocatable, intent(out) :: eqs(:)
+        character(len=:), allocatable :: message, list, runner, output
+        character(len=32) :: jtext
+        integer :: m, j, unit, attempt, ierr
+        m = size(thetas, 2)
+        allocate(ok(m), eqs(m))
+        ok = .false.
+        if (m == 0) return
+        list = self%workdir//'/points.txt'
+        runner = self%workdir//'/solve_point.sh'
+        open(newunit=unit, file=runner, status='replace', action='write')
+        write(unit, '(A)') 'rm -f "$1"/equilibrium.geqdsk "$1"/equilibrium.geqdsk.*'
+        write(unit, '(A)') self%command//' "$1/request.txt" "$1/equilibrium.geqdsk" ' &
+            //'> "$1/provider.log" 2>&1'
+        close(unit)
+        do j = 1, m
+            call execute_command_line('mkdir -p '//point_dir(j))
+            call write_request(self, point_dir(j)//'/request.txt', .true., thetas(:, j))
+        end do
+        do attempt = 1, 3
+            open(newunit=unit, file=list, status='replace', action='write')
+            do j = 1, m
+                if (ok(j)) cycle
+                if (attempt == 3) call write_request(self, point_dir(j)//'/request.txt', .false., &
+                    thetas(:, j))
+                write(unit, '(A)') point_dir(j)
+                self%solves = self%solves + 1
+            end do
+            close(unit)
+            write(jtext, '(I0)') max(self%jobs, 1)
+            ! The status files decide, so the exit status of xargs is not used.
+            call execute_command_line('xargs -P '//trim(jtext)//' -n 1 sh '//runner//' < '//list)
+            do j = 1, m
+                if (ok(j)) cycle
+                output = point_dir(j)//'/equilibrium.geqdsk'
+                if (.not. converged(output//'.status')) cycle
+                call read_geqdsk_plasma(output, eqs(j), ierr, message)
+                ok(j) = ierr == 0
+                if (.not. ok(j)) write(error_unit, '(A)') 'axisym free boundary: '//message
+            end do
+            if (all(ok)) exit
+        end do
+        do j = 1, m
+            if (ok(j)) then
+                call keep_initial(self, point_dir(j)//'/equilibrium.geqdsk')
+                exit
             end if
+        end do
+    contains
+        function point_dir(j) result(d)
+            integer, intent(in) :: j
+            character(len=:), allocatable :: d
+            write(jtext, '(I0)') j
+            d = self%workdir//'/p'//trim(jtext)
+        end function point_dir
+    end subroutine fb_solve_points
+
+    subroutine keep_initial(self, output)
+        !! Without a given initial flux, the first converged solve provides it.
+        type(axisym_free_boundary_t), intent(inout) :: self
+        character(*), intent(in) :: output
+        if (.not. allocated(self%initial)) self%initial = ''
+        if (len(self%initial) > 0) return
+        self%initial = self%workdir//'/initial.psi.npy'
+        call execute_command_line('cp '//output//'.psi.npy '//self%initial)
+    end subroutine keep_initial
+
+    subroutine write_request(self, path, use_initial, theta)
+        type(axisym_free_boundary_t), intent(in) :: self
+        character(*), intent(in) :: path
+        logical, intent(in) :: use_initial
+        real(dp), intent(in) :: theta(:)
+        real(dp), allocatable :: current(:), pk(:), fk(:)
+        real(dp) :: ip, paxis
+        integer :: unit, i
+        call self%inputs(theta, current, ip, paxis, pk, fk)
+        open(newunit=unit, file=path, status='replace', action='write')
+        write(unit, '(A)') 'machine = '//self%machine_path
+        write(unit, '(A,I0)') 'nx = ', self%nx
+        write(unit, '(A,I0)') 'ny = ', self%ny
+        write(unit, '(A,ES24.16)') 'rmin = ', self%rmin
+        write(unit, '(A,ES24.16)') 'rmax = ', self%rmax
+        write(unit, '(A,ES24.16)') 'zmin = ', self%zmin
+        write(unit, '(A,ES24.16)') 'zmax = ', self%zmax
+        write(unit, '(A,ES24.16)') 'tolerance = ', self%tolerance
+        write(unit, '(A,ES24.16)') 'fvac = ', self%fvac
+        write(unit, '(A,ES24.16)') 'alpha_m = ', self%alpha_m
+        write(unit, '(A,ES24.16)') 'alpha_n = ', self%alpha_n
+        write(unit, '(A,ES24.16)') 'plasma_current = ', ip
+        write(unit, '(A,ES24.16)') 'pressure_axis = ', paxis
+        if (allocated(self%initial) .and. use_initial) then
+            if (len(self%initial) > 0) write(unit, '(A)') 'initial = '//self%initial
+        end if
+        if (allocated(self%profile)) then
             if (self%profile == 'knots') then
                 write(unit, '(A)') 'profile = knots'
                 write(unit, '(A,*(ES24.16,:,","))') 'psin_knots = ', self%knot_psin
                 write(unit, '(A,*(ES24.16,:,","))') 'pprime_knots = ', pk
                 write(unit, '(A,*(ES24.16,:,","))') 'ffprime_knots = ', fk
             end if
-            do i = 1, size(current)
-                write(unit, '(A,I0,A,ES24.16)') 'current(', i, ') = ', current(i)
-            end do
-            close(unit)
-        end subroutine write_request
-    end subroutine fb_signals
+        end if
+        do i = 1, size(current)
+            write(unit, '(A,I0,A,ES24.16)') 'current(', i, ') = ', current(i)
+        end do
+        close(unit)
+    end subroutine write_request
 
     function fb_predict(self, eq, current) result(s)
         !! Sensors at the coil currents, profile rows and MSE angles of eq.
@@ -264,45 +366,111 @@ contains
         class(axisym_free_boundary_t), intent(inout) :: self
         real(dp), intent(in) :: theta(:)
         real(dp), allocatable, intent(out) :: jac(:, :)
-        real(dp), allocatable :: rp(:), rm(:), t(:), r0(:)
-        real(dp) :: h
-        logical :: okp, okm, ok0
-        integer :: k, attempt
-        allocate(jac(self%n_residuals(), size(theta)), rp(self%n_residuals()), &
-            rm(self%n_residuals()))
-        do k = 1, size(theta)
-            h = self%fd_relative * max(abs(theta(k)), 1.0_dp)
-            ! Where a side does not converge, shrink the step twice by 4, then
-            ! fall back to one side.
-            do attempt = 1, 3
-                t = theta
-                t(k) = theta(k) + h
-                call self%residual(t, rp, okp)
-                t(k) = theta(k) - h
-                call self%residual(t, rm, okm)
-                if (okp .and. okm) exit
-                h = h / 4
+        type(geqdsk_plasma_t), allocatable :: eqs(:)
+        real(dp), allocatable :: r0(:), rp(:), rm(:), t(:, :), h(:), current(:), pk(:), fk(:), s(:)
+        real(dp) :: ip, paxis
+        logical, allocatable :: ok(:), done(:), pending(:)
+        logical :: ok0
+        integer :: n, k, j, attempt
+        if (self%cached_jacobian(theta, jac)) return
+        n = size(theta)
+        allocate(jac(self%n_residuals(), n), rp(self%n_residuals()), rm(self%n_residuals()), &
+            done(n))
+        h = [(self%fd_relative * max(abs(theta(k)), 1.0_dp), k = 1, n)]
+        done = .false.
+        ! Both sides of every pending column in one batch. Where a side does not
+        ! converge, the step shrinks twice by 4, then one side is used.
+        do attempt = 1, 3
+            pending = .not. done
+            t = fd_points(theta, h, done)
+            call self%solve_points(t, ok, eqs)
+            j = 0
+            do k = 1, n
+                if (.not. pending(k)) cycle
+                j = j + 2
+                if (.not. (ok(j - 1) .and. ok(j))) cycle
+                call residual_of(j - 1, rp)
+                call residual_of(j, rm)
+                jac(:, k) = (rp - rm) / (2 * h(k))
+                done(k) = .true.
             end do
-            if (okp .and. okm) then
-                jac(:, k) = (rp - rm) / (2 * h)
-                cycle
-            end if
-            if (.not. allocated(r0)) then
-                allocate(r0(self%n_residuals()))
-                call self%residual(theta, r0, ok0)
-                if (.not. ok0) error stop 'axisym free boundary: no equilibrium at the point'
-            end if
-            if (okp) then
-                jac(:, k) = (rp - r0) / h
-            else if (okm) then
-                jac(:, k) = (r0 - rm) / h
-            else
-                write(error_unit, '(A)') 'axisym free boundary: no derivative for '// &
-                    trim(self%names(k))
-                error stop 'axisym free boundary: derivative solve failed'
-            end if
+            if (all(done)) exit
+            if (attempt < 3) where (.not. done) h = h / 4
         end do
+        if (.not. all(done)) then
+            allocate(r0(self%n_residuals()))
+            call self%residual(theta, r0, ok0)
+            if (.not. ok0) error stop 'axisym free boundary: no equilibrium at the point'
+            j = 0
+            do k = 1, n
+                if (.not. pending(k)) cycle
+                j = j + 2
+                if (done(k)) cycle
+                if (ok(j - 1)) then
+                    call residual_of(j - 1, rp)
+                    jac(:, k) = (rp - r0) / h(k)
+                else if (ok(j)) then
+                    call residual_of(j, rm)
+                    jac(:, k) = (r0 - rm) / h(k)
+                else
+                    write(error_unit, '(A)') 'axisym free boundary: no derivative for '// &
+                        trim(self%names(k))
+                    error stop 'axisym free boundary: derivative solve failed'
+                end if
+            end do
+        end if
+        call self%save_jacobian(theta, jac)
+    contains
+        subroutine residual_of(i, r)
+            integer, intent(in) :: i
+            real(dp), intent(out) :: r(:)
+            call self%inputs(t(:, i), current, ip, paxis, pk, fk)
+            s = self%predict(eqs(i), current)
+            call self%rows(t(:, i), s, r)
+        end subroutine residual_of
     end subroutine fb_jacobian
+
+    function fd_points(theta, h, done) result(t)
+        !! theta + h_k e_k and theta - h_k e_k for every column k not done.
+        real(dp), intent(in) :: theta(:), h(:)
+        logical, intent(in) :: done(:)
+        real(dp), allocatable :: t(:, :)
+        integer :: k, j
+        allocate(t(size(theta), 2 * count(.not. done)))
+        j = 0
+        do k = 1, size(theta)
+            if (done(k)) cycle
+            t(:, j + 1) = theta
+            t(:, j + 2) = theta
+            t(k, j + 1) = theta(k) + h(k)
+            t(k, j + 2) = theta(k) - h(k)
+            j = j + 2
+        end do
+    end function fd_points
+
+    logical function fb_cached_jacobian(self, theta, jac) result(hit)
+        !! The saved Jacobian when it was taken at theta with the current step
+        !! and tolerance.
+        class(axisym_free_boundary_t), intent(in) :: self
+        real(dp), intent(in) :: theta(:)
+        real(dp), allocatable, intent(inout) :: jac(:, :)
+        hit = .false.
+        if (.not. allocated(self%jac_theta)) return
+        if (size(self%jac_theta) /= size(theta)) return
+        if (any(self%jac_theta /= theta)) return
+        if (self%jac_step /= self%fd_relative .or. self%jac_tolerance /= self%tolerance) return
+        jac = self%jac_saved
+        hit = .true.
+    end function fb_cached_jacobian
+
+    subroutine fb_save_jacobian(self, theta, jac)
+        class(axisym_free_boundary_t), intent(inout) :: self
+        real(dp), intent(in) :: theta(:), jac(:, :)
+        self%jac_theta = theta
+        self%jac_saved = jac
+        self%jac_step = self%fd_relative
+        self%jac_tolerance = self%tolerance
+    end subroutine fb_save_jacobian
 
     integer function fb_n_residuals(self) result(n)
         class(axisym_free_boundary_t), intent(in) :: self

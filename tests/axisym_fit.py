@@ -51,7 +51,7 @@ def namelist(path, predict, start):
  parameters = {", ".join(repr(n) for n in names)},
  start_values = {lst(start[n] for n in names)}, parameter_scale = {lst(scale)},
  prior_values = {lst(prior)}, prior_sigma = {lst(sigma)},
- max_iterations = 20, draws = 3, edge_psin = 0.9, 0.95,
+ max_iterations = 20, draws = 3, edge_psin = 0.9, 0.95, provider_jobs = 6,
  initial = '{work / "truth.geqdsk.psi.npy"}',
  {"predict_geqdsk = '" + str(work / "truth.geqdsk") + "'," if predict else ""}
 /
