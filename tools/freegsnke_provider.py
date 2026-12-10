@@ -137,15 +137,16 @@ def main(request_path, output):
                      verbose=False)
         residual = float(solver.relative_change)
         limited = bool(profiles.flag_limiter)
-        # FreeGS4E's writer, separatrix and q need an X-point, so a plasma
-        # without one is reported as a failed solve instead of written.
+        # FreeGS4E's writer, separatrix and q need an X-point and an O-point
+        # (IndexError, ValueError), so a plasma without them is reported as a
+        # failed solve instead of written.
         written = True
         try:
             with open(output, "w") as fh:
                 fvac = float(request["fvac"])
                 geqdsk.write(eq, fh, fileformat=lambda d, f, label=None:
                              write_finite_q(d, f, label, fvac))
-        except IndexError:
+        except (IndexError, ValueError):
             written = False
         np.savetxt(output + ".jphi", profiles.jtor.ravel(order="F"), fmt="%.17e")
         np.save(output + ".psi.npy", eq.plasma_psi)
