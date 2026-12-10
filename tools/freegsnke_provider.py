@@ -81,13 +81,15 @@ def active_coils(coils, n=4):
     return active, names
 
 
-def write_finite_q(data, fh, label=None):
+def write_finite_q(data, fh, label=None, fvac=1.0):
     """q is traced along field lines and fails next to an X-point. TIAGO uses
-    it only for rho_tor, so the last finite value is held there."""
+    it only for rho_tor, so the last finite value is held there. FreeGSNKE
+    writes |F|, so F gets the sign of fvac, which TIAGO's B_phi follows."""
     q = np.asarray(data["qpsi"], dtype=float)
     finite = np.isfinite(q)
     q[~finite] = q[finite][-1]
     data["qpsi"] = q
+    data["fpol"] = np.copysign(np.abs(np.asarray(data["fpol"], dtype=float)), fvac)
     freeqdsk.geqdsk.write(data, fh, label=label)
 
 
@@ -140,7 +142,9 @@ def main(request_path, output):
         written = True
         try:
             with open(output, "w") as fh:
-                geqdsk.write(eq, fh, fileformat=write_finite_q)
+                fvac = float(request["fvac"])
+                geqdsk.write(eq, fh, fileformat=lambda d, f, label=None:
+                             write_finite_q(d, f, label, fvac))
         except IndexError:
             written = False
         np.savetxt(output + ".jphi", profiles.jtor.ravel(order="F"), fmt="%.17e")

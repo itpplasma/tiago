@@ -190,7 +190,10 @@ lines (machine file, grid, tolerance, `plasma_current`, `pressure_axis`,
 `fvac`, `alpha_m`, `alpha_n`, `current(g)`), builds the coils from the same
 machine file (a rectangle as 4 x 4 midpoint filaments, where TIAGO uses 4 x 4
 Gauss–Legendre filaments), solves from FreeGSNKE's default initial flux and
-writes the G-EQDSK, its `j_phi` sidecar and a status file. The profiles are
+writes the G-EQDSK, its `j_phi` sidecar and a status file. FreeGSNKE 3.1.1
+writes `|F|`, so the provider gives `F` the sign of `fvac`, and `B_phi` of
+(4a) points along `-phi` for `fvac < 0` and `I_P > 0`. `tests/axisym_fit.py`
+plants such a field and checks the sign of the written `F`. The profiles are
 FreeGSNKE's `ConstrainPaxisIp` family. Hermite knots of `p'` and `F F'`
 follow with layer 6.
 
