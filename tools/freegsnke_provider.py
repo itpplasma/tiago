@@ -1,6 +1,6 @@
 """Free-boundary equilibrium provider for TIAGO on FreeGSNKE.
 
-Usage: python freegsnke_provider.py REQUEST OUTPUT
+Usage: python freegsnke_provider.py [--axis-z ZMIN ZMAX] REQUEST OUTPUT
 
 REQUEST is a namelist-like text file with one `key = value` per line:
 machine (TIAGO axisymmetric machine file), nx, ny, rmin, rmax, zmin, zmax,
@@ -13,7 +13,9 @@ scaled together to the plasma current. The solve starts from the plasma flux
 in the .npy file `initial` when given, otherwise from FreeGSNKE's default. OUTPUT is the G-EQDSK and
 OUTPUT.jphi the toroidal current density on its grid, R fastest [A/m^2], and
 OUTPUT.psi.npy the plasma flux on the grid, usable as `initial`.
-OUTPUT.status gets `converged`, `residual` and `provider` lines. The solve
+OUTPUT.status gets `converged`, `residual`, `axis_z` and `provider` lines.
+With --axis-z, a solution whose magnetic axis lies outside ZMIN <= Z <= ZMAX [m]
+counts as not converged. The solve
 runs in a child process; one that runs longer than `time_limit` seconds
 (default 600) is killed and reported with `converged 0` and `timed_out 1`,
 without a G-EQDSK.
@@ -93,7 +95,7 @@ def write_finite_q(data, fh, label=None, fvac=1.0):
     freeqdsk.geqdsk.write(data, fh, label=label)
 
 
-def main(request_path, output):
+def main(request_path, output, axis_z=None):
     request = read_request(request_path)
     coils, limiter = read_machine(request["machine"])
     if limiter is None:
@@ -137,6 +139,10 @@ def main(request_path, output):
                      verbose=False)
         residual = float(solver.relative_change)
         limited = bool(profiles.flag_limiter)
+        z_axis = float(profiles.opt[0][1]) if len(profiles.opt) else float("nan")
+        # A vertically unstable plasma also has static solutions displaced
+        # into the divertor, which the solver can reach from a nearby start.
+        inside = axis_z is None or axis_z[0] <= z_axis <= axis_z[1]
         # FreeGS4E's writer, separatrix and q need an X-point and an O-point
         # (IndexError, ValueError), so a plasma without them is reported as a
         # failed solve instead of written.
@@ -151,19 +157,20 @@ def main(request_path, output):
         np.savetxt(output + ".jphi", profiles.jtor.ravel(order="F"), fmt="%.17e")
         np.save(output + ".psi.npy", eq.plasma_psi)
     with open(output + ".status", "w") as fh:
-        fh.write(f"converged {int(residual <= tolerance and written)}\n")
+        fh.write(f"converged {int(residual <= tolerance and written and inside)}\n")
         fh.write(f"limited {int(limited)}\n")
         fh.write(f"written {int(written)}\n")
         fh.write(f"residual {residual:.6e}\n")
+        fh.write(f"axis_z {z_axis:.6e}\n")
         fh.write(f"provider freegsnke {importlib.metadata.version('freegsnke')}\n")
 
 
-def supervise(request_path, output):
+def supervise(request_path, output, options):
     # a Newton-Krylov solve can hang for hours without progress (sCluster),
     # and a signal does not interrupt FreeGSNKE's long NumPy calls
     limit = float(read_request(request_path).get("time_limit", 600))
     try:
-        subprocess.run([sys.executable, "-I", __file__, request_path, output],
+        subprocess.run([sys.executable, "-I", __file__, *options, request_path, output],
                        env=dict(os.environ, TIAGO_PROVIDER_CHILD="1"), check=True, timeout=limit)
     except subprocess.TimeoutExpired:
         for suffix in ("", ".jphi", ".psi.npy"):
@@ -174,7 +181,14 @@ def supervise(request_path, output):
 
 
 if __name__ == "__main__":
+    args = sys.argv[1:]
+    options = args[:-2]
+    axis_z = None
+    if options:
+        if len(options) != 3 or options[0] != "--axis-z":
+            sys.exit("usage: freegsnke_provider.py [--axis-z ZMIN ZMAX] REQUEST OUTPUT")
+        axis_z = (float(options[1]), float(options[2]))
     if os.environ.get("TIAGO_PROVIDER_CHILD"):
-        main(*sys.argv[1:3])
+        main(*args[-2:], axis_z=axis_z)
     else:
-        supervise(*sys.argv[1:3])
+        supervise(*args[-2:], options)
