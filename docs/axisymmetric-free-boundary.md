@@ -274,7 +274,10 @@ FreeGSNKE's Newton-Krylov solve does not converge from its default initial
 flux for every request. A solve therefore starts from a fixed plasma flux
 (`initial`, the `.npy` the provider writes next to each G-EQDSK), by default
 the one of the first converged solve of the fit. A solve that fails twice
-from it is tried once more from FreeGSNKE's default initial flux. A plasma
+from it is tried once more from FreeGSNKE's default initial flux. A
+derivative solve is tried from the flux of the point it differentiates at
+before that, which starts within one step `fd_relative` of the solution.
+A plasma
 without X-point, which FreeGSNKE's G-EQDSK writer cannot write, counts as a
 failed solve, and so does a solve that runs longer than the request's
 `time_limit` (default 600 s): the provider runs FreeGSNKE in a child process

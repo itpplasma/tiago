@@ -6,7 +6,9 @@ program test_axisym_joint
     !! of the profiles, and the exact profile columns (diagnostic and pressure
     !! VJPs) against central differences, that the two solves of the
     !! free-boundary column run at the same time with jobs = 2, and that the
-    !! Jacobian at the same point is reused without solves. With flow latents,
+    !! Jacobian at the same point is reused without solves, and that
+    !! derivative solves that converge only from the flux of the point itself
+    !! are continued from it. With flow latents,
     !! the vertical impurity velocity at the outboard midplane equals
     !! k_N (dT_i/dR) / B_phi of the profiles and the field there
     !! (docs/impurity-flow.md, Eq. 4), and their columns match central
@@ -124,6 +126,14 @@ program test_axisym_joint
     k = m%fb%solves
     call m%jacobian(theta, jac)
     call check(m%fb%solves == k, 'Jacobian at the same point reused')
+    ! derivative solves that converge only from the flux of the point itself
+    m%fb%command = 'TIAGO_STUB_REQUIRE=near.psi.npy sh '//trim(stub)//' '//trim(gpath)
+    theta(1) = 1.0001_dp
+    call m%residual(theta, r, ok)
+    call m%jacobian(theta, jac)
+    call check(all(abs(jac(:, 1)) < huge(1.0_dp)), 'continuation from the flux of the point')
+    m%fb%command = 'sh '//trim(stub)//' '//trim(gpath)
+    theta(1) = 1.0_dp
     ! profile columns against central differences (fixed equilibrium)
     err = 0
     scale = maxval(abs(jac(:, nf + 1:)))
