@@ -10,6 +10,7 @@ program tiago_profile_points
         nc_create, nc_close, nc_def_dim, nc_def_var, nc_put_var_double, &
         nc_put_att_double, put_text_att, cstr
     use tiago_sha256, only: sha256_file
+    use tiago_file_identity, only: same_file
     use tiago_revision, only: tiago_source_revision
     implicit none
 
@@ -105,17 +106,14 @@ contains
 
     subroutine reject_alias(destination, source)
         character(len=*), intent(in) :: destination, source
-        integer :: u, io
-        logical :: connected
 
-        ! A connected-file inquiry also detects links to the same input.
-        open(newunit=u, file=source, status='old', access='stream', &
-            form='unformatted', action='read', iostat=io)
-        if (io /= 0) call fail('cannot open '//source)
-        inquire(file=destination, opened=connected, iostat=io)
-        close(u)
-        if (io /= 0) call fail('cannot inspect '//destination)
-        if (connected) call fail('output aliases input '//source)
+        ! Device and inode, so links to the input count as aliases too.
+        select case (same_file(source, destination))
+        case (-1)
+            call fail('cannot open '//source)
+        case (1)
+            call fail('output aliases input '//source)
+        end select
     end subroutine reject_alias
 
     subroutine read_labels(filename, data)

@@ -71,12 +71,29 @@ module tiago_island_measure
         integer :: status = 1
     end type island_width_t
 
+
+    ! Callback state passed to fortnum as ctx. Module procedures with a context
+    ! instead of internal procedures: Flang passes those through stack
+    ! trampolines, which macOS on arm64 cannot execute.
+    type :: line_context_t
+        class(line_field_t), pointer :: field => null()
+        integer, pointer :: fault => null()
+    end type line_context_t
+
+    type :: map_context_t
+        class(line_field_t), pointer :: field => null()
+        real(dp) :: phi0 = 0.0_dp
+        integer :: turns = 0
+        type(trace_options_t) :: options
+        integer, pointer :: fault => null()
+    end type map_context_t
+
 contains
 
     subroutine field_line_trace(field, start, phi0, turns, opt, finish, status)
         !! Follow a line from (R, Z) = start on phi0 over `turns` toroidal
         !! turns.
-        class(line_field_t), intent(in) :: field
+        class(line_field_t), intent(in), target :: field
         real(dp), intent(in) :: start(2), phi0, turns
         type(trace_options_t), intent(in) :: opt
         real(dp), intent(out) :: finish(2)
@@ -87,11 +104,14 @@ contains
         type(fortnum_status_t) :: stat
         real(dp) :: k1(2), k2(2), k3(2), k4(2), k5(2), k6(2), tmp(2)
         real(dp) :: next(2), err(2), h, phi
-        integer :: j, count, nfev, fault
+        integer :: j, count, nfev
+        integer, target :: fault
+        type(line_context_t) :: context
 
         finish = start
         status = 1
         fault = 0
+        context = line_context_t(field=field, fault=fault)
         if (abs(turns) <= tiny(1.0_dp) .or. opt%max_step <= 0 .or. opt%rtol <= 0 &
             .or. opt%atol <= 0 .or. opt%fixed_steps < 0) return
         if (opt%fixed_steps > 0) then
@@ -100,13 +120,13 @@ contains
             nfev = 0
             do j = 1, count
                 phi = phi0 + h*(j - 1)
-                call cash_karp_step(rhs, phi, finish, h, .false., k1, k2, &
-                                    k3, k4, k5, k6, tmp, next, err, nfev)
+                call cash_karp_step(line_context_rhs, phi, finish, h, .false., k1, k2, &
+                                    k3, k4, k5, k6, tmp, next, err, nfev, ctx=context)
                 if (fault /= 0) exit
                 finish = next
             end do
         else
-            problem%rhs => rhs
+            problem%rhs => line_context_rhs
             problem%t0 = phi0
             problem%t1 = phi0 + 2*pi*turns
             problem%y0 = start
@@ -114,30 +134,33 @@ contains
             problem%atol = opt%atol
             problem%hmax = opt%max_step
             problem%max_steps = opt%max_steps
-            call ode_integrate(problem, work, sol, stat)
+            call ode_integrate(problem, work, sol, stat, ctx=context)
             if (stat%code /= 0) fault = 2
             if (fault == 0) finish = sol%y(:, size(sol%t))
         end if
         status = 0
         if (fault /= 0 .or. .not. all(ieee_is_finite(finish))) status = 2
-    contains
-        subroutine rhs(t, y, dy, ctx)
-            real(dp), intent(in) :: t, y(:)
-            real(dp), intent(out) :: dy(:)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: b(3), slope(2), jac(2, 4)
-            integer :: st
-            dy = 0
-            if (fault /= 0) return
-            call field%sample([y(1), t, y(2)], b, st)
+    end subroutine field_line_trace
+
+    subroutine line_context_rhs(t, y, dy, ctx)
+        real(dp), intent(in) :: t, y(:)
+        real(dp), intent(out) :: dy(:)
+        class(*), intent(in), optional :: ctx
+        real(dp) :: b(3), slope(2), jac(2, 4)
+        integer :: st
+        dy = 0
+        select type (ctx)
+        type is (line_context_t)
+            if (ctx%fault /= 0) return
+            call ctx%field%sample([y(1), t, y(2)], b, st)
             if (st /= 0 .or. abs(b(2)) <= tiny(1.0_dp)) then
-                fault = 1
+                ctx%fault = 1
                 return
             end if
             call fieldline_slope(y(1), b(1), b(2), b(3), slope, jac)
             dy = slope
-        end subroutine rhs
-    end subroutine field_line_trace
+        end select
+    end subroutine line_context_rhs
 
     subroutine libration_span(field, start, phi0, turns, map_turns, centre, m, &
                               opt, span, status)
@@ -217,7 +240,7 @@ contains
         !! Newton (Powell hybrid) for P(x) = x from seed, solved twice: with
         !! opt and with tightened tolerances, half the step and half the
         !! difference step. The differences give the reported errors.
-        class(line_field_t), intent(in) :: field
+        class(line_field_t), intent(in), target :: field
         real(dp), intent(in) :: seed(2), phi0, centre(2)
         integer, intent(in) :: turns, m, n
         type(trace_options_t), intent(in) :: opt
@@ -226,7 +249,9 @@ contains
         type(fortnum_status_t) :: stat
         real(dp) :: roots(2, 2), jac(2, 2), res(2), closure, residues(2), phases(2)
         real(dp) :: inv(2), pjac(1, 5), ijac(2, 4), phase(1)
-        integer :: lev, st, fault
+        integer :: lev, st
+        integer, target :: fault
+        type(map_context_t) :: context
 
         report = island_point_t()
         tight = opt
@@ -243,10 +268,12 @@ contains
                 roots(:, 2) = roots(:, 1)
             end if
             fault = 0
+            context = map_context_t(field=field, phi0=phi0, turns=turns, options=tight, &
+                                    fault=fault)
             call multiroot_hybrid(map_residual, 2, roots(:, lev), report%x, stat, &
                                   xtol=tight%root_tol/10, ftol=tight%root_tol, &
-                                  max_iter=30)
-            call map_residual(report%x, res, jac)
+                                  max_iter=30, ctx=context)
+            call map_residual(report%x, res, jac, context)
             if (fault /= 0 .or. norm2(res) > tight%root_tol) then
                 report%status = 3
                 return
@@ -280,23 +307,29 @@ contains
         end if
         report%status = 0
         if (report%closure > opt%root_tol) report%status = 3
-    contains
-        subroutine map_residual(x, f, jacobian, ctx)
-            real(dp), intent(in) :: x(:)
-            real(dp), intent(out) :: f(:), jacobian(:, :)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: finish(2), defect
-            integer :: j, ierr
-            call field_line_trace(field, x, phi0, real(turns, dp), tight, finish, ierr)
+    end subroutine periodic_point
+
+    subroutine map_residual(x, f, jacobian, ctx)
+        real(dp), intent(in) :: x(:)
+        real(dp), intent(out) :: f(:), jacobian(:, :)
+        class(*), intent(in), optional :: ctx
+        real(dp) :: finish(2), defect
+        integer :: j, ierr, st
+        f = 0
+        jacobian = 0
+        select type (ctx)
+        type is (map_context_t)
+            call field_line_trace(ctx%field, x, ctx%phi0, real(ctx%turns, dp), &
+                                  ctx%options, finish, ierr)
             f = finish - x
-            call map_stability(field, x, phi0, real(turns, dp), tight, jacobian, &
-                               defect, st)
-            if (ierr /= 0 .or. st /= 0) fault = 1
+            call map_stability(ctx%field, x, ctx%phi0, real(ctx%turns, dp), ctx%options, &
+                               jacobian, defect, st)
+            if (ierr /= 0 .or. st /= 0) ctx%fault = 1
             do j = 1, 2
                 jacobian(j, j) = jacobian(j, j) - 1
             end do
-        end subroutine map_residual
-    end subroutine periodic_point
+        end select
+    end subroutine map_residual
 
     subroutine libration_edge(field, outside, inside, origin, direction, phi0, &
                               turns, map_turns, m, opt, edge, status, scans)

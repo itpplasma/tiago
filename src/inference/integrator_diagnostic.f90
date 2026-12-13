@@ -7,7 +7,6 @@ module tiago_integrator_diagnostic
     use tiago_integrator_signal, only: integrator_signal
     implicit none
     private
-    public :: integrator_diagnostic_t
 
     type, extends(recorded_diagnostic_t), public :: integrator_diagnostic_t
         class(profile_diagnostic_t), allocatable :: model

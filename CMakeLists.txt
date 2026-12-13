@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
+set(CMAKE_USER_MAKE_RULES_OVERRIDE_Fortran ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FlangAppleFrameworks.cmake)
 project(TIAGO LANGUAGES C Fortran)
 
 option(TIAGO_ENABLE_NATIVE_OPTIMIZATION "Optimize for the build machine CPU" OFF)
@@ -16,7 +17,7 @@ endif()
 include(FetchContent)
 
 set(TIAGO_LIBNEO_GIT "https://github.com/itpplasma/libneo.git" CACHE STRING "libneo upstream to fetch")
-set(TIAGO_LIBNEO_TAG "94f59c176714c8598ca1b43607a353b29a2ca2a7" CACHE STRING "libneo commit/branch/tag used by Tiago")
+set(TIAGO_LIBNEO_TAG "9f7e77fea6f52ed09e61d67fab39cd290d3abf1a" CACHE STRING "libneo commit/branch/tag used by Tiago")
 option(TIAGO_ENABLE_SPECTRE "Build the libneo SPECTRE plasma source (HDF5, fortnum)" OFF)
 option(TIAGO_MATCH_LIBNEO_BRANCH "Use the matching libneo branch when available" OFF)
 # Use a local effective ref so removing an override restores the pinned default.
@@ -49,7 +50,7 @@ option(TIAGO_ENABLE_OPENMP "Enable OpenMP parallelism inside Tiago loops" ON)
 
 # fortnum: B-spline profile bases and linear algebra for the inference core. Declared
 # before libneo, whose numerics reuse an existing fortnum target.
-set(TIAGO_FORTNUM_TAG "fc91fafb6fc9df40a4fd780db777a215aaea1c70" CACHE STRING "fortnum commit used by Tiago")
+set(TIAGO_FORTNUM_TAG "ae94d4433d51d04162900f8ccc7e9ba4727a3ec0" CACHE STRING "fortnum commit used by Tiago")
 if(NOT TARGET fortnum)
     FetchContent_Declare(fortnum
         GIT_REPOSITORY https://github.com/lazy-fortran/fortnum.git
@@ -164,7 +165,7 @@ set(TIAGO_WOUT_SIMSOPT_SMALL ${TIAGO_BINARY_DIR}/tests/cases/wout_li383_low_res_
 
 # Lets gfortran vectorise log/sqrt in the Biot-Savart kernels (glibc vector math);
 # results are unchanged, only errno is not set.
-set_source_files_properties(src/solver/coil_kernels.f90 PROPERTIES COMPILE_OPTIONS -fno-math-errno)
+set_source_files_properties(src/solver/coil_kernels.f90 PROPERTIES COMPILE_OPTIONS $<$<Fortran_COMPILER_ID:GNU>:-fno-math-errno>)
 
 set(TIAGO_GENERATED_DIR ${TIAGO_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${TIAGO_GENERATED_DIR})
@@ -172,7 +173,7 @@ configure_file(${TIAGO_SOURCE_DIR}/cmake/tiago_config.f90.in
     ${TIAGO_GENERATED_DIR}/tiago_config.f90 @ONLY)
 # Embedded paths/URLs can exceed the 132-column free-form limit.
 set_source_files_properties(${TIAGO_GENERATED_DIR}/tiago_config.f90 PROPERTIES
-    COMPILE_OPTIONS -ffree-line-length-none)
+    COMPILE_OPTIONS $<$<Fortran_COMPILER_ID:GNU>:-ffree-line-length-none>)
 
 if(TIAGO_ENABLE_OPENMP)
     find_package(OpenMP COMPONENTS Fortran)
@@ -199,7 +200,10 @@ add_library(tiago_signals STATIC
     src/generated/harmonic_mixer.f90
     src/signals/harmonic_lockin.f90
     src/signals/http_curl.c
+    src/signals/file_identity.c
+    src/signals/file_identity.f90
     src/signals/http_client.f90
+    src/signals/json_keys.f90
     src/signals/rest_adapter.f90
     src/signals/online_source.f90
     src/signals/signal_source.f90
@@ -532,7 +536,7 @@ if(TIAGO_ENABLE_RECONSTRUCTION)
 end module tiago_vmecpp_paths
 ")
     set_source_files_properties(${TIAGO_GENERATED_DIR}/tiago_vmecpp_paths.f90 PROPERTIES
-        COMPILE_OPTIONS -ffree-line-length-none)
+        COMPILE_OPTIONS $<$<Fortran_COMPILER_ID:GNU>:-ffree-line-length-none>)
     add_library(tiago_reconstruction STATIC
         ${TIAGO_GENERATED_DIR}/tiago_vmecpp_paths.f90
         src/equilibrium/vmecpp.f90

@@ -1,7 +1,6 @@
 module tiago_rest_adapter
     use, intrinsic :: iso_fortran_env, only: dp => real64, int8
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-    use json_module, only: json_file
     use tiago_signal_source, only: signal_adapter_t, signal_request_t, &
         signal_window_t, backend_request_t, SIGNAL_OK, SIGNAL_ERROR, SIGNAL_MORE, &
         version_matches
@@ -45,6 +44,9 @@ module tiago_rest_adapter
     end type
 contains
     subroutine rest_configure(self, path, status)
+        ! Procedure-level so the module file does not depend on json_module.
+        use json_module, only: json_file
+        use tiago_json_keys, only: has_duplicate_keys
         class(rest_adapter_t), intent(inout) :: self
         character(*), intent(in) :: path
         integer, intent(out) :: status
@@ -57,10 +59,11 @@ contains
         self%used = 0
         if (allocated(self%channels)) deallocate (self%channels)
         self%policy = http_policy_t()
-        call config%initialize(allow_duplicate_keys=.false., &
+        call config%initialize(allow_duplicate_keys=.true., &
             null_to_real_mode=1)
         call config%load(path)
         if (config%failed()) return
+        if (has_duplicate_keys(config)) return
         ok = .true.
         call string('source_id', self%source_id)
         call config%info('channels', found=found, n_children=n)
@@ -226,6 +229,8 @@ contains
     end function
 
     subroutine rest_decode(self, request, bytes, final, window, status)
+        use json_module, only: json_file
+        use tiago_json_keys, only: has_duplicate_keys
         class(rest_adapter_t), intent(inout) :: self
         type(signal_request_t), intent(in) :: request
         integer(int8), intent(in) :: bytes(:)
@@ -267,14 +272,15 @@ contains
             status = SIGNAL_MORE
             return
         end if
-        call response%initialize(allow_duplicate_keys=.false., null_to_real_mode=1)
+        call response%initialize(allow_duplicate_keys=.true., null_to_real_mode=1)
         call response%deserialize(self%buffer(:self%used))
         self%used = 0
         if (response%failed()) return
+        if (has_duplicate_keys(response)) return
         ch = self%channels(idx)
-        call response%get(ch%time_path, times, found)
+        call get_real_array(response, ch%time_path, times, found)
         if (.not. found) return
-        call response%get(ch%value_path, values, found)
+        call get_real_array(response, ch%value_path, values, found)
         if (.not. found) return
         call response%get(ch%version_path, version, found)
         if (.not. found) return
@@ -286,7 +292,7 @@ contains
         variance = 0.0_dp
         if (len(ch%variance_path) > 0) then
             deallocate (variance)
-            call response%get(ch%variance_path, variance, found)
+            call get_real_array(response, ch%variance_path, variance, found)
             if (.not. found) return
             if (size(variance) /= n) return
         end if
@@ -313,5 +319,35 @@ contains
             'scaling is a fixed unit conversion; zero variance if not supplied'
         call window%seal()
         status = SIGNAL_OK
+    contains
+
+        ! The array is walked here instead of with json-fortran's vector getter,
+        ! which reads elements through an internal-procedure callback. Flang passes
+        ! those through stack trampolines, which macOS on arm64 cannot execute.
+        subroutine get_real_array(response, path, values, found)
+            use json_module, only: json_core, json_value, json_array
+            type(json_file), intent(inout) :: response
+            character(*), intent(in) :: path
+            real(dp), allocatable, intent(out) :: values(:)
+            logical, intent(out) :: found
+            type(json_core) :: core
+            type(json_value), pointer :: array, element
+            integer :: i, n, var_type
+
+            call response%get(path, array, found)
+            if (.not. found) return
+            call response%get_core(core)
+            call core%info(array, var_type=var_type, n_children=n)
+            found = var_type == json_array
+            if (.not. found) return
+            allocate (values(n))
+            call core%get_child(array, element)
+            do i = 1, n
+                call core%get(element, values(i))
+                call core%get_next(element, element)
+            end do
+            found = .not. core%failed()
+        end subroutine get_real_array
     end subroutine
+
 end module tiago_rest_adapter

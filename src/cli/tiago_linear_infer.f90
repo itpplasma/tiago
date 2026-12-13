@@ -41,7 +41,9 @@ program tiago_linear_infer
         call fit_case(batch(k))
     end do
     !$omp end parallel do
-    open (newunit=v, file=trim(output), status='replace', action='write')
+    ! Flang splits list-directed records at 80 columns, recl keeps each row on one line.
+    open (newunit=v, file=trim(output), status='replace', action='write', &
+        recl=2**20)
     do k = 1, cases
         if (.not. batch(k)%converged) error stop 'linear Gaussian solve failed'
         if (batch(k)%result%info /= 0 .or. .not. batch(k)%result%proper) &

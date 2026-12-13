@@ -43,6 +43,19 @@ module tiago_ece_ray
     end type
     public :: cold_hamiltonian, trace_cold_ray, trace_cold_rays, cold_ray_jvp, &
         cold_ray_jvp_multi, cold_ray_vjp, ray_rhs
+
+    ! State of the ray callbacks, passed to fortnum as ctx. Module procedures
+    ! with a context instead of internal procedures: Flang passes those through
+    ! stack trampolines, which macOS on arm64 cannot execute.
+    type :: ray_context_t
+        class(cold_medium_t), pointer :: medium => null()
+        real(dp) :: frequency = 0.0_dp
+        integer :: mode = 0
+        real(dp), allocatable :: direction(:, :)
+        !> Set when the medium or dispatch is singular at a requested state.
+        logical, pointer :: failed => null()
+    end type ray_context_t
+
 contains
     subroutine cold_hamiltonian(n, b, ne, frequency, mode, h, dh, d2h)
         real(dp), intent(in) :: n(3), b(3), ne, frequency
@@ -127,7 +140,7 @@ contains
 
     subroutine trace_cold_ray(medium, frequency, mode, initial, duration, &
             ray, status, rtol, atol, hmax)
-        class(cold_medium_t), intent(in) :: medium
+        class(cold_medium_t), intent(in), target :: medium
         real(dp), intent(in) :: frequency, initial(6), duration
         integer, intent(in) :: mode
         type(cold_ray_t), intent(out) :: ray
@@ -138,7 +151,9 @@ contains
         real(dp) :: f(6), jac(6, 6), pj(6, medium%n_params() + 1), h
         real(dp) :: q(4), dq(3, 4), d2q(3, 3, 4)
         real(dp) :: qp(4, medium%n_params()), dqp(3, 4, medium%n_params())
-        logical :: valid, failed
+        logical :: valid
+        logical, target :: failed
+        type(ray_context_t) :: context
         integer :: k
         call status_set(status, FORTNUM_DOMAIN_ERROR, 'invalid cold-ray input')
         if (.not. all(ieee_is_finite(initial))) return
@@ -159,11 +174,12 @@ contains
                 'cold-ray launch is off dispersion surface')
             return
         end if
-        problem%rhs => rhs
+        problem%rhs => ray_context_rhs
         problem%t1 = duration
         problem%y0 = initial
         failed = .false.
-        call ode_integrate(problem, workspace, ray%trace, status)
+        context = ray_context_t(medium=medium, frequency=frequency, mode=mode, failed=failed)
+        call ode_integrate(problem, workspace, ray%trace, status, ctx=context)
         ray%frequency = frequency
         ray%mode = mode
         if (failed) then
@@ -200,17 +216,6 @@ contains
         end if
         ray%trace%status = status
         ray%valid = status%code == 0
-    contains
-        subroutine rhs(t, y, dydt, ctx)
-            real(dp), intent(in) :: t, y(:)
-            real(dp), intent(out) :: dydt(:)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: a(6, 6), hh
-            logical :: ok
-            call ray_rhs(medium, medium%n_params(), frequency, mode, y, &
-                dydt, a, valid=ok, h=hh)
-            if (.not. ok) failed = .true.
-        end subroutine
     end subroutine
 
     subroutine trace_cold_rays(medium, frequencies, modes, initial, &
@@ -262,7 +267,7 @@ contains
     !! the state and parameter Jacobians are built once per stage.
     subroutine cold_ray_jvp_multi(medium, ray, initial_dot, parameter_dot, &
             frequency_dot, final_dot, status)
-        class(cold_medium_t), intent(in) :: medium
+        class(cold_medium_t), intent(in), target :: medium
         type(cold_ray_t), intent(in) :: ray
         real(dp), intent(in) :: initial_dot(:, :), parameter_dot(:, :), &
             frequency_dot(:)
@@ -270,7 +275,8 @@ contains
         type(fortnum_status_t), intent(out) :: status
         type(ode_problem_t) :: problem
         real(dp), allocatable :: result(:, :), direction(:, :)
-        logical :: failed
+        logical, target :: failed
+        type(ray_context_t) :: context
         integer :: m
         final_dot = 0.0_dp
         call status_set(status, FORTNUM_DOMAIN_ERROR, &
@@ -287,49 +293,30 @@ contains
         allocate (direction(medium%n_params() + 1, m))
         direction(:medium%n_params(), :) = parameter_dot
         direction(medium%n_params() + 1, :) = frequency_dot
-        problem%rhs => rhs
+        problem%rhs => ray_context_rhs
         failed = .false.
-        call ode_integrate_jvp_multi(problem, tangent, initial_dot, ray%trace, &
-            result, status)
+        context = ray_context_t(medium=medium, frequency=ray%frequency, mode=ray%mode, &
+            direction=direction, failed=failed)
+        call ode_integrate_jvp_multi(problem, ray_context_tangents, initial_dot, &
+            ray%trace, result, status, ctx=context)
         if (failed) then
             call status_set(status, FORTNUM_DOMAIN_ERROR, &
                 'cold-ray tangent encountered singular medium')
         end if
         if (status%code == 0) final_dot = result
-    contains
-        subroutine rhs(t, y, dydt, ctx)
-            real(dp), intent(in) :: t, y(:)
-            real(dp), intent(out) :: dydt(:)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: a(6, 6), h
-            logical :: ok
-            call ray_rhs(medium, medium%n_params(), ray%frequency, ray%mode, &
-                y, dydt, a, valid=ok, h=h)
-            if (.not. ok) failed = .true.
-        end subroutine
-        subroutine tangent(t, y, s, ds, ctx)
-            real(dp), intent(in) :: t, y(:), s(:, :)
-            real(dp), intent(out) :: ds(:, :)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: f(6), a(6, 6), p(6, medium%n_params() + 1), h
-            logical :: ok
-            call ray_rhs(medium, medium%n_params(), ray%frequency, ray%mode, &
-                y, f, a, p, ok, h)
-            ds = matmul(a, s) + matmul(p, direction)
-            if (.not. ok) failed = .true.
-        end subroutine
     end subroutine
 
     subroutine cold_ray_vjp(medium, ray, final_bar, initial_bar, &
             parameter_bar, frequency_bar, status)
-        class(cold_medium_t), intent(in) :: medium
+        class(cold_medium_t), intent(in), target :: medium
         type(cold_ray_t), intent(in) :: ray
         real(dp), intent(in) :: final_bar(6)
         real(dp), intent(out) :: initial_bar(6), parameter_bar(:), frequency_bar
         type(fortnum_status_t), intent(out) :: status
         type(ode_problem_t) :: problem
         real(dp), allocatable :: result(:), pbar(:)
-        logical :: failed
+        logical, target :: failed
+        type(ray_context_t) :: context
         initial_bar = 0.0_dp
         parameter_bar = 0.0_dp
         frequency_bar = 0.0_dp
@@ -340,11 +327,13 @@ contains
         if (.not. ray%derivatives_valid) return
         if (ray%trace%status%code /= 0) return
         if (.not. allocated(ray%trace%y)) return
-        problem%rhs => rhs
+        problem%rhs => ray_context_rhs
         failed = .false.
-        call ode_integrate_parameter_vjp(problem, adjoint, parameters, &
-            final_bar, &
-            medium%n_params() + 1, ray%trace, result, pbar, status)
+        context = ray_context_t(medium=medium, frequency=ray%frequency, mode=ray%mode, &
+            failed=failed)
+        call ode_integrate_parameter_vjp(problem, ray_context_adjoint, &
+            ray_context_parameters, final_bar, medium%n_params() + 1, ray%trace, &
+            result, pbar, status, ctx=context)
         if (failed) then
             call status_set(status, FORTNUM_DOMAIN_ERROR, &
                 'cold-ray adjoint encountered singular medium')
@@ -353,38 +342,78 @@ contains
         initial_bar = result
         parameter_bar = pbar(:medium%n_params())
         frequency_bar = pbar(medium%n_params() + 1)
-    contains
-        subroutine rhs(t, y, dydt, ctx)
-            real(dp), intent(in) :: t, y(:)
-            real(dp), intent(out) :: dydt(:)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: a(6, 6), h
-            logical :: ok
-            call ray_rhs(medium, medium%n_params(), ray%frequency, ray%mode, &
+    end subroutine
+
+    subroutine ray_context_rhs(t, y, dydt, ctx)
+        real(dp), intent(in) :: t, y(:)
+        real(dp), intent(out) :: dydt(:)
+        class(*), intent(in), optional :: ctx
+        real(dp) :: a(6, 6), h
+        logical :: ok
+        select type (ctx)
+        type is (ray_context_t)
+            call ray_rhs(ctx%medium, ctx%medium%n_params(), ctx%frequency, ctx%mode, &
                 y, dydt, a, valid=ok, h=h)
-            if (.not. ok) failed = .true.
-        end subroutine
-        subroutine adjoint(t, y, s, ds, ctx)
-            real(dp), intent(in) :: t, y(:), s(:)
-            real(dp), intent(out) :: ds(:)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: f(6), a(6, 6), h
-            logical :: ok
-            call ray_rhs(medium, medium%n_params(), ray%frequency, ray%mode, &
+            if (.not. ok) ctx%failed = .true.
+        end select
+    end subroutine
+
+    subroutine ray_context_tangents(t, y, s, ds, ctx)
+        real(dp), intent(in) :: t, y(:), s(:, :)
+        real(dp), intent(out) :: ds(:, :)
+        class(*), intent(in), optional :: ctx
+        select type (ctx)
+        type is (ray_context_t)
+            call context_tangents(ctx, y, s, ds)
+        end select
+    end subroutine
+
+    subroutine context_tangents(ctx, y, s, ds)
+        type(ray_context_t), intent(in) :: ctx
+        real(dp), intent(in) :: y(:), s(:, :)
+        real(dp), intent(out) :: ds(:, :)
+        real(dp) :: f(6), a(6, 6), p(6, ctx%medium%n_params() + 1), h
+        logical :: ok
+        call ray_rhs(ctx%medium, ctx%medium%n_params(), ctx%frequency, ctx%mode, &
+            y, f, a, p, ok, h)
+        ds = matmul(a, s) + matmul(p, ctx%direction)
+        if (.not. ok) ctx%failed = .true.
+    end subroutine
+
+    subroutine ray_context_adjoint(t, y, s, ds, ctx)
+        real(dp), intent(in) :: t, y(:), s(:)
+        real(dp), intent(out) :: ds(:)
+        class(*), intent(in), optional :: ctx
+        real(dp) :: f(6), a(6, 6), h
+        logical :: ok
+        select type (ctx)
+        type is (ray_context_t)
+            call ray_rhs(ctx%medium, ctx%medium%n_params(), ctx%frequency, ctx%mode, &
                 y, f, a, valid=ok, h=h)
             ds = matmul(transpose(a), s)
-            if (.not. ok) failed = .true.
-        end subroutine
-        subroutine parameters(t, y, cotangent, gradient, ctx)
-            real(dp), intent(in) :: t, y(:), cotangent(:)
-            real(dp), intent(inout) :: gradient(:)
-            class(*), intent(in), optional :: ctx
-            real(dp) :: f(6), a(6, 6), p(6, medium%n_params() + 1), h
-            logical :: ok
-            call ray_rhs(medium, medium%n_params(), ray%frequency, ray%mode, &
-                y, f, a, p, ok, h)
-            gradient = gradient + matmul(transpose(p), cotangent)
-            if (.not. ok) failed = .true.
-        end subroutine
+            if (.not. ok) ctx%failed = .true.
+        end select
+    end subroutine
+
+    subroutine ray_context_parameters(t, y, cotangent, gradient, ctx)
+        real(dp), intent(in) :: t, y(:), cotangent(:)
+        real(dp), intent(inout) :: gradient(:)
+        class(*), intent(in), optional :: ctx
+        select type (ctx)
+        type is (ray_context_t)
+            call context_parameters(ctx, y, cotangent, gradient)
+        end select
+    end subroutine
+
+    subroutine context_parameters(ctx, y, cotangent, gradient)
+        type(ray_context_t), intent(in) :: ctx
+        real(dp), intent(in) :: y(:), cotangent(:)
+        real(dp), intent(inout) :: gradient(:)
+        real(dp) :: f(6), a(6, 6), p(6, ctx%medium%n_params() + 1), h
+        logical :: ok
+        call ray_rhs(ctx%medium, ctx%medium%n_params(), ctx%frequency, ctx%mode, &
+            y, f, a, p, ok, h)
+        gradient = gradient + matmul(transpose(p), cotangent)
+        if (.not. ok) ctx%failed = .true.
     end subroutine
 end module

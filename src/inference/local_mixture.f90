@@ -23,8 +23,8 @@ module tiago_local_mixture
     end type
 
     type, public :: local_mode_t
-        type(laplace_t) :: gaussian
-        type(psis_result_t) :: psis
+        type(laplace_t) :: gaussian = laplace_t()
+        type(psis_result_t) :: psis = psis_result_t()
         character(len=64) :: family = ''
         character(len=:), allocatable :: equilibrium_file, message
         real(dp) :: weight = 0, log_family_prior = 0, log_normalization = 0

@@ -72,6 +72,30 @@ contains
     end subroutine
 end module
 
+module local_mixture_callbacks
+    ! Module procedures, not internal ones: Flang passes internal procedures through
+    ! stack trampolines, which macOS on arm64 cannot execute.
+    use mixture_fixture
+    implicit none
+
+contains
+
+    subroutine prepare(index, posterior, ok)
+        use tiago_local_posterior, only: local_posterior_t
+        integer, intent(in) :: index
+        class(local_posterior_t), intent(inout) :: posterior
+        logical, intent(out) :: ok
+        ok = .false.
+        select type (posterior)
+        type is (fixture_t)
+            posterior%folded = .false.
+            posterior%prior_mean = 0.5_dp + (index - 1)
+            ok = index >= 1 .and. index <= 2
+        end select
+    end subroutine
+
+end module local_mixture_callbacks
+
 program test_local_mixture
     use fortnum_rng, only: rng_seed
     use, intrinsic :: iso_fortran_env, only: int64
@@ -81,6 +105,7 @@ program test_local_mixture
         multi_start_map, &
         sample_local_mixture
     use fortnum_status, only: fortnum_status_t
+    use local_mixture_callbacks, only: prepare
     implicit none
     type(fixture_t) :: model
     type(mode_start_t) :: starts(36), family(2), bad(1)
@@ -235,18 +260,5 @@ contains
         if (condition) return
         print '(A)', 'FAIL: '//label
         fails = fails + 1
-    end subroutine
-    subroutine prepare(index, posterior, ok)
-        use tiago_local_posterior, only: local_posterior_t
-        integer, intent(in) :: index
-        class(local_posterior_t), intent(inout) :: posterior
-        logical, intent(out) :: ok
-        ok = .false.
-        select type (posterior)
-            type is (fixture_t)
-            posterior%folded = .false.
-            posterior%prior_mean = 0.5_dp + (index - 1)
-            ok = index >= 1 .and. index <= 2
-        end select
     end subroutine
 end program
