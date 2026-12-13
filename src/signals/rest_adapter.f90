@@ -1,7 +1,6 @@
 module tiago_rest_adapter
     use, intrinsic :: iso_fortran_env, only: dp => real64, int8
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-    use json_module, only: json_file
     use tiago_signal_source, only: signal_adapter_t, signal_request_t, &
         signal_window_t, backend_request_t, SIGNAL_OK, SIGNAL_ERROR, SIGNAL_MORE, &
         version_matches
@@ -45,6 +44,8 @@ module tiago_rest_adapter
     end type
 contains
     subroutine rest_configure(self, path, status)
+        ! Procedure-level so the module file does not depend on json_module.
+        use json_module, only: json_file
         class(rest_adapter_t), intent(inout) :: self
         character(*), intent(in) :: path
         integer, intent(out) :: status
@@ -226,6 +227,7 @@ contains
     end function
 
     subroutine rest_decode(self, request, bytes, final, window, status)
+        use json_module, only: json_file
         class(rest_adapter_t), intent(inout) :: self
         type(signal_request_t), intent(in) :: request
         integer(int8), intent(in) :: bytes(:)

@@ -12,7 +12,6 @@ module tiago_digitizer_diagnostic
     use tiago_digitizer_signal, only: digitizer_signal
     implicit none
     private
-    public :: digitizer_diagnostic_t
 
     type, extends(recorded_diagnostic_t), public :: digitizer_diagnostic_t
         class(profile_diagnostic_t), allocatable :: model

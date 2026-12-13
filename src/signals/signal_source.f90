@@ -24,7 +24,7 @@ module tiago_signal_source
         real(dp), allocatable :: time(:), samples(:), variance(:)
         real(dp), allocatable :: covariance(:, :) ! optional correlated contribution
         character(:), allocatable :: units
-        type(signal_provenance_t) :: provenance
+        type(signal_provenance_t) :: provenance = signal_provenance_t()
         real(dp) :: valid_from = -huge(1.0_dp), valid_to = huge(1.0_dp)
     contains
         procedure :: valid => window_valid
@@ -83,7 +83,7 @@ module tiago_signal_source
 
     type :: cache_entry_t
         character(:), allocatable :: key
-        type(signal_window_t) :: window
+        type(signal_window_t) :: window = signal_window_t()
     end type
 
     type, extends(signal_source_t), public :: cached_source_t

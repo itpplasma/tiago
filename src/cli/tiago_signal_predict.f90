@@ -48,7 +48,9 @@ program tiago_signal_predict
             queries(k)%df, queries(k)%log_observed, queries(k)%status)
     end do
     !$omp end parallel do
-    open(newunit=v, file=trim(output), status='replace', action='write')
+    ! Flang splits list-directed records at 80 columns, recl keeps each row on one line.
+    open(newunit=v, file=trim(output), status='replace', action='write', &
+        recl=2**20)
     do k = 1, cases
         if (queries(k)%status%code /= 0) error stop 'invalid signal prediction'
         nm = size(queries(k)%missing)
