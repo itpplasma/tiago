@@ -19,7 +19,8 @@ static int text(int id, const char *name, const char *value)
     return nc_put_att_text(id, NC_GLOBAL, name, strlen(value), value);
 }
 
-/* Use system netCDF independently of the Fortran compatibility writer. */
+/* Written through the netCDF C interface, which fortio checks against
+ * netCDF4-python, not through tiago's own writer. */
 int grouped_write(int parent, const char *name, const char *channel,
                   const char *version, const char *record, const char *metadata,
                   const char *checksum, const double *times, const double *samples,

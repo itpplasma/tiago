@@ -1,6 +1,6 @@
 module tiago_netcdf_c
-    !! netCDF-4 groups through the netCDF C library. The Fortran `netcdf`
-    !! module of the build (fortio) has no groups; see tiago_netcdf_source.
+    !! netCDF-4 groups through the netCDF C interface, which fortio::netcdf_c
+    !! implements under netCDF-C's names; see tiago_netcdf_source.
     !! Array variables are passed in C order, so a (n, 3) file variable is a
     !! Fortran (3, n) array.
     use, intrinsic :: iso_c_binding, only: c_int, c_size_t, c_char, c_double, c_null_char

@@ -1,5 +1,5 @@
 // Synthetic kinetic profiles on the normalized toroidal flux s.
-// Generate with: ncgen -4 -o profiles.nc profiles.cdl
+// Generate with: fortio_ncgen -4 -o profiles.nc profiles.cdl
 netcdf profiles {
 dimensions: s = 21 ;
 variables:
