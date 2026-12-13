@@ -26,7 +26,7 @@ with the virtual-casing plasma model.
 ## Inputs
 
 All lengths are in metres, Cartesian (x, y, z). Dimension order is the one
-written by netCDF4-python or `ncgen`; `label(n, strlen)` is an optional
+written by netCDF4-python, `ncgen` or fortio's `fortio_ncgen`; `label(n, strlen)` is an optional
 character variable in every group.
 
 | group | variables |
@@ -116,8 +116,8 @@ equilibrium of the Simsopt test files (the wout of the
 
 ```sh
 cd examples/synthetic
-ncgen -4 -o geometry.nc geometry.cdl
-ncgen -4 -o profiles.nc profiles.cdl
+<build>/_deps/fortio-build/fortio_ncgen -4 -o geometry.nc geometry.cdl
+<build>/_deps/fortio-build/fortio_ncgen -4 -o profiles.nc profiles.cdl
 cp <build>/tests/cases/wout_li383_low_res_reference.nc .
 <build>/tiago_synth li383.nml
 ```

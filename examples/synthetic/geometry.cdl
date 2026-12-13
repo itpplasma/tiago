@@ -1,5 +1,5 @@
 // Synthetic geometry for the LI383 example (Cartesian metres, phi = 0 plane).
-// Generate with: ncgen -4 -o geometry.nc geometry.cdl
+// Generate with: fortio_ncgen -4 -o geometry.nc geometry.cdl
 netcdf geometry {
 group: interferometer {
   dimensions: chord = 4 ; xyz = 3 ; strlen = 8 ;

@@ -74,6 +74,16 @@ if(NOT TARGET fortgp)
 endif()
 include(cmake/TiagoInferenceCore.cmake)
 
+# fortio before libneo: tiago needs the netCDF-C functions of fortio::netcdf_c,
+# which the fortio libneo pins does not have yet.
+set(TIAGO_FORTIO_TAG "dc8f63c1ad64591fb25e5f51d0a130bc9df6656c" CACHE STRING "fortio commit used by Tiago")
+if(NOT TARGET fortio)
+    FetchContent_Declare(fortio
+        GIT_REPOSITORY https://github.com/lazy-fortran/fortio.git
+        GIT_TAG        ${TIAGO_FORTIO_TAG})
+    FetchContent_MakeAvailable(fortio)
+endif()
+
 FetchContent_Declare(libneo
     GIT_REPOSITORY ${TIAGO_LIBNEO_GIT}
     GIT_TAG        ${_tiago_libneo_ref}
@@ -173,11 +183,8 @@ if(TIAGO_ENABLE_OPENMP)
     endif()
 endif()
 
-# Recorded windows use the standard netCDF C hyperslab API through ISO C.
-find_library(TIAGO_NETCDF_C_LIBRARY NAMES netcdf REQUIRED)
-get_filename_component(_tiago_netcdf_prefix "${TIAGO_NETCDF_C_LIBRARY}" DIRECTORY)
-find_path(TIAGO_NETCDF_C_INCLUDE_DIR NAMES netcdf.h
-    HINTS "${_tiago_netcdf_prefix}/../include" REQUIRED)
+# Recorded windows use the netCDF C interface through ISO C, which
+# fortio::netcdf_c implements; no netCDF library is linked.
 find_package(CURL 7.66 REQUIRED)
 find_package(Threads REQUIRED)
 set(JSONFORTRAN_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
@@ -210,7 +217,7 @@ set_target_properties(tiago_signals PROPERTIES
 # calibration, signal_reduction and integrated_drift call LAPACK by its standard names,
 # which fortnum no longer exports from its main target.
 target_link_libraries(tiago_signals PUBLIC LIBNEO::nctools fortnum ${LAPACK_LIBRARIES}
-    PRIVATE ${TIAGO_NETCDF_C_LIBRARY} CURL::libcurl Threads::Threads jsonfortran-static)
+    PRIVATE fortio::netcdf_c CURL::libcurl Threads::Threads jsonfortran-static)
 if(TIAGO_ENABLE_OPENMP AND OpenMP_Fortran_FOUND)
     target_link_libraries(tiago_signals PUBLIC OpenMP::OpenMP_Fortran)
 endif()
@@ -370,7 +377,7 @@ add_dependencies(tiago_synthetic tiago_revision_file)
 set_target_properties(tiago_synthetic PROPERTIES
     Fortran_STANDARD 2018 Fortran_STANDARD_REQUIRED YES)
 target_link_libraries(tiago_synthetic PUBLIC tiago_inference tiago_solver
-    ${TIAGO_NETCDF_C_LIBRARY})
+    fortio::netcdf_c)
 add_executable(tiago_synth src/cli/tiago_synth.f90)
 target_link_libraries(tiago_synth PRIVATE tiago_synthetic)
 add_executable(tiago_field_line_labels src/cli/tiago_field_line_labels.f90)
@@ -848,16 +855,13 @@ target_link_libraries(test_point_table PRIVATE tiago_synthetic)
 add_test(NAME tiago_point_table
     COMMAND $<TARGET_FILE:test_point_table> ${TIAGO_SYNTH_TEST_DIR} ${TIAGO_WOUT_SIMSOPT_SMALL})
 set_tests_properties(tiago_point_table PROPERTIES FIXTURES_REQUIRED wout_li383)
-# The public example: CDL inputs -> netCDF-4 (ncgen) -> tiago_synth.
-find_program(TIAGO_NCGEN ncgen)
-if(TIAGO_NCGEN)
-    add_test(NAME tiago_synth_example
-        COMMAND ${CMAKE_COMMAND} -DNCGEN=${TIAGO_NCGEN} -DSYNTH=$<TARGET_FILE:tiago_synth>
-            -DEXAMPLE=${TIAGO_SOURCE_DIR}/examples/synthetic -DWOUT=${TIAGO_WOUT_SIMSOPT_SMALL}
-            -DWORK=${TIAGO_BINARY_DIR}/tests/synthetic_example
-            -P ${TIAGO_SOURCE_DIR}/tests/synth_example.cmake)
-    set_tests_properties(tiago_synth_example PROPERTIES FIXTURES_REQUIRED wout_li383)
-endif()
+# The public example: CDL inputs -> netCDF-4 (fortio_ncgen) -> tiago_synth.
+add_test(NAME tiago_synth_example
+    COMMAND ${CMAKE_COMMAND} -DNCGEN=$<TARGET_FILE:fortio_ncgen> -DSYNTH=$<TARGET_FILE:tiago_synth>
+        -DEXAMPLE=${TIAGO_SOURCE_DIR}/examples/synthetic -DWOUT=${TIAGO_WOUT_SIMSOPT_SMALL}
+        -DWORK=${TIAGO_BINARY_DIR}/tests/synthetic_example
+        -P ${TIAGO_SOURCE_DIR}/tests/synth_example.cmake)
+set_tests_properties(tiago_synth_example PROPERTIES FIXTURES_REQUIRED wout_li383)
 
 add_executable(test_plasma_projection tests/test_plasma_projection.f90)
 target_link_libraries(test_plasma_projection PRIVATE tiago_solver)
@@ -931,11 +935,7 @@ target_link_libraries(benchmark_recorded PRIVATE tiago_inference)
 
 add_executable(test_signal_sources tests/test_signal_sources.f90
     tests/grouped_signal_fixture.c)
-target_link_libraries(test_signal_sources PRIVATE tiago_signals)
-# Compilers outside the system prefix, such as Homebrew GCC, do not search netCDF's.
-# C only: the Fortran netcdf module must stay the fortio one.
-target_include_directories(test_signal_sources PRIVATE
-    $<$<COMPILE_LANGUAGE:C>:${TIAGO_NETCDF_C_INCLUDE_DIR}>)
+target_link_libraries(test_signal_sources PRIVATE tiago_signals fortio::netcdf_c)
 add_test(NAME tiago_signal_sources COMMAND $<TARGET_FILE:test_signal_sources>)
 add_executable(test_recorded_diagnostic tests/test_recorded_diagnostic.f90)
 target_link_libraries(test_recorded_diagnostic PRIVATE tiago_inference)
@@ -1446,7 +1446,7 @@ if(FORTSYM_BUILD)
 endif()
 target_sources(tiago_wall PRIVATE src/generated/wall_legacy_energy.f90
     src/diagnostics/simple_wall_source.f90)
-target_link_libraries(tiago_wall PRIVATE ${TIAGO_NETCDF_C_LIBRARY})
+target_link_libraries(tiago_wall PRIVATE fortio::netcdf_c)
 add_executable(test_simple_wall_source tests/test_simple_wall_source.f90)
 target_link_libraries(test_simple_wall_source PRIVATE tiago_wall)
 add_test(NAME tiago_simple_wall_fixture COMMAND ${Python3_EXECUTABLE}
