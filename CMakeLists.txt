@@ -50,7 +50,7 @@ option(TIAGO_ENABLE_OPENMP "Enable OpenMP parallelism inside Tiago loops" ON)
 
 # fortnum: B-spline profile bases and linear algebra for the inference core. Declared
 # before libneo, whose numerics reuse an existing fortnum target.
-set(TIAGO_FORTNUM_TAG "fc91fafb6fc9df40a4fd780db777a215aaea1c70" CACHE STRING "fortnum commit used by Tiago")
+set(TIAGO_FORTNUM_TAG "ae94d4433d51d04162900f8ccc7e9ba4727a3ec0" CACHE STRING "fortnum commit used by Tiago")
 if(NOT TARGET fortnum)
     FetchContent_Declare(fortnum
         GIT_REPOSITORY https://github.com/lazy-fortran/fortnum.git
@@ -203,6 +203,7 @@ add_library(tiago_signals STATIC
     src/signals/file_identity.c
     src/signals/file_identity.f90
     src/signals/http_client.f90
+    src/signals/json_keys.f90
     src/signals/rest_adapter.f90
     src/signals/online_source.f90
     src/signals/signal_source.f90

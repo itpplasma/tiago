@@ -76,6 +76,8 @@ program test_online_source
     real(dp) :: start, elapsed
     integer :: status, i, unit
     call get_command_argument(1, directory)
+    call adapter%configure(trim(directory)//'/adapter-duplicate.json', status)
+    call require(status /= SIGNAL_OK, 'duplicate configuration key rejected')
     call adapter%configure(trim(directory)//'/adapter.json', status)
     call require(status == SIGNAL_OK, 'configure')
     source%adapter => adapter

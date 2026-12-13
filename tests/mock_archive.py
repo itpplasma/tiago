@@ -166,6 +166,8 @@ def serve(root):
                   policy=dict(min_interval=0.01, backoff=0.02, max_backoff=0.2,
                               jitter=0.2, max_window=1.0, timeout=2.0, max_elapsed=10.0))
     (root / 'adapter.json').write_text(json.dumps(config))
+    # The same configuration with source_id twice, which the adapter must reject.
+    (root / 'adapter-duplicate.json').write_text('{"source_id": "duplicate", ' + json.dumps(config)[1:])
     (root / 'ready').write_text('ready')
     server.serve_forever()
     server.server_close()
