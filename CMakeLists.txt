@@ -1155,9 +1155,12 @@ add_executable(tiago_neutrons src/cli/tiago_neutrons.f90)
 target_link_libraries(tiago_neutrons PRIVATE tiago_inference)
 add_test(NAME tiago_neutrons_cli COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:tiago_neutrons>
     -DOUTPUT=${TIAGO_BINARY_DIR}/tests/neutrons-cli -P ${TIAGO_SOURCE_DIR}/tests/neutrons_cli.cmake)
-add_executable(test_doppler_ray tests/test_doppler_ray.f90 tests/ece_ray_fixture.f90
+# One library so the fixture modules have a single producer in the build tree
+add_library(tiago_ece_fixture STATIC tests/ece_ray_fixture.f90
     src/generated/ece_test_medium.f90)
-target_link_libraries(test_doppler_ray PRIVATE tiago_inference)
+target_link_libraries(tiago_ece_fixture PUBLIC tiago_inference)
+add_executable(test_doppler_ray tests/test_doppler_ray.f90)
+target_link_libraries(test_doppler_ray PRIVATE tiago_ece_fixture)
 add_test(NAME tiago_doppler_ray COMMAND $<TARGET_FILE:test_doppler_ray>)
 add_executable(test_profile_reflectometry tests/test_profile_reflectometry.f90)
 target_link_libraries(test_profile_reflectometry PRIVATE tiago_inference)
@@ -1226,14 +1229,12 @@ if(TIAGO_ENABLE_OPENMP AND OpenMP_Fortran_FOUND)
     target_link_libraries(benchmark_magnetics PRIVATE tiago_inference)
 endif()
 
-add_executable(test_ece_ray tests/test_ece_ray.f90 tests/ece_ray_fixture.f90
-    src/generated/ece_test_medium.f90)
-target_link_libraries(test_ece_ray PRIVATE tiago_inference)
+add_executable(test_ece_ray tests/test_ece_ray.f90)
+target_link_libraries(test_ece_ray PRIVATE tiago_ece_fixture)
 add_test(NAME tiago_ece_ray COMMAND $<TARGET_FILE:test_ece_ray>)
 
-add_executable(benchmark_ece_ray EXCLUDE_FROM_ALL benchmarks/ece/benchmark_ray.f90
-    tests/ece_ray_fixture.f90 src/generated/ece_test_medium.f90)
-target_link_libraries(benchmark_ece_ray PRIVATE tiago_inference)
+add_executable(benchmark_ece_ray EXCLUDE_FROM_ALL benchmarks/ece/benchmark_ray.f90)
+target_link_libraries(benchmark_ece_ray PRIVATE tiago_ece_fixture)
 
 add_test(NAME tiago_ece_codegen COMMAND sh ${TIAGO_SOURCE_DIR}/tests/ece_codegen.sh
     ${TIAGO_SOURCE_DIR} "${TIAGO_FORTSYM_BUILD}" ${CMAKE_Fortran_COMPILER})
