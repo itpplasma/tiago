@@ -326,14 +326,17 @@ contains
         integer(c_int) :: ncid, s, gid, dn, dx, var
         integer :: k
         real(dp), allocatable :: dir(:, :), len_(:)
+        ! gfortran <= 16 passes [character(len=4) :: ...] with the length of
+        ! its first element (GCC PR85547), so the labels go through a variable.
+        character(len=4), allocatable :: labels(:)
 
         s = nc_create(cstr(path), ior(NC_CLOBBER, NC_NETCDF4), ncid)
         call check(s == NC_NOERR, 'create '//path)
-        call put_group(ncid, 'interferometer', 'chord', &
-            [character(len=4) :: ('C'//achar(48 + k), k = 1, size(chords, 3))], &
+        labels = [character(len=4) :: ('C'//achar(48 + k), k = 1, size(chords, 3))]
+        call put_group(ncid, 'interferometer', 'chord', labels, &
             ['start', 'end  '], [chords(:, 1, :), chords(:, 2, :)], size(chords, 3))
-        call put_group(ncid, 'xics', 'chord', &
-            [character(len=4) :: ('X'//achar(48 + k), k = 1, size(chords, 3))], &
+        labels = [character(len=4) :: ('X'//achar(48 + k), k = 1, size(chords, 3))]
+        call put_group(ncid, 'xics', 'chord', labels, &
             ['start', 'end  '], [chords(:, 1, :), chords(:, 2, :)], size(chords, 3))
         call put_sxr(ncid, chords)
         allocate(dir(3, size(centres, 2)), len_(size(centres, 2)))
@@ -384,14 +387,15 @@ contains
         integer(c_int) :: gid, dn, dc, dk, var, s
         real(dp) :: u(3), det(3, size(chords, 3)), len_(size(chords, 3))
         integer :: k, n
+        character(len=4), allocatable :: labels(:)
         n = size(chords, 3)
         do k = 1, n
             u = chords(:, 2, k) - chords(:, 1, k)
             len_(k) = norm2(u)
             det(:, k) = chords(:, 1, k) - 0.01_dp * u / len_(k)
         end do
-        call put_group(ncid, 'sxr', 'channel', &
-            [character(len=4) :: ('S'//achar(48 + k), k = 1, n)], &
+        labels = [character(len=4) :: ('S'//achar(48 + k), k = 1, n)]
+        call put_group(ncid, 'sxr', 'channel', labels, &
             ['detector', 'aperture'], [det, chords(:, 1, :)], n)
         s = nc_inq_ncid(ncid, cstr('sxr'), gid)
         s = nc_inq_dimid(gid, cstr('channel'), dn)
