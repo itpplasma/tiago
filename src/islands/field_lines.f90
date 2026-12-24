@@ -13,26 +13,11 @@ module tiago_field_lines
     use tiago_plasma_field_source, only: plasma_field_source_t
     use tiago_real_space_state, only: real_space_state_t, located_t, &
         vector_jets_t, locate_ok
+    use neo_island_measure, only: line_field_t
     use tiago_cylindrical_components, only: cylindrical_components
     implicit none
     private
-    public :: line_field_t, cartesian_line_field_t, read_scaled_coils
-
-    type, abstract :: line_field_t
-    contains
-        procedure(sample_i), deferred :: sample
-    end type line_field_t
-
-    abstract interface
-        subroutine sample_i(self, x, b, status)
-            !! status 0: valid; nonzero: outside the field's domain.
-            import :: line_field_t, dp
-            class(line_field_t), intent(in) :: self
-            real(dp), intent(in) :: x(3)
-            real(dp), intent(out) :: b(3)
-            integer, intent(out) :: status
-        end subroutine sample_i
-    end interface
+    public :: cartesian_line_field_t, read_scaled_coils
 
     type, extends(line_field_t) :: cartesian_line_field_t
         !! Coil filaments plus an optional plasma source's total interior

@@ -17,7 +17,7 @@ endif()
 include(FetchContent)
 
 set(TIAGO_LIBNEO_GIT "https://github.com/itpplasma/libneo.git" CACHE STRING "libneo upstream to fetch")
-set(TIAGO_LIBNEO_TAG "9f7e77fea6f52ed09e61d67fab39cd290d3abf1a" CACHE STRING "libneo commit/branch/tag used by Tiago")
+set(TIAGO_LIBNEO_TAG "ec082e8b2daa439564d7f040c47a6109a7ebbbf4" CACHE STRING "libneo commit/branch/tag used by Tiago")
 option(TIAGO_ENABLE_SPECTRE "Build the libneo SPECTRE plasma source (HDF5, fortnum)" OFF)
 option(TIAGO_MATCH_LIBNEO_BRANCH "Use the matching libneo branch when available" OFF)
 # Use a local effective ref so removing an override restores the pinned default.
@@ -144,14 +144,12 @@ target_link_libraries(tiago_solver PUBLIC tiago_diagnostics fortnum LIBNEO::inte
     LIBNEO::geqdsk)
 
 # Field-line tracing, Poincare sections and island width and phase on any
-# total field: coils, a plasma source, or both.
+# total field: coils, a plasma source, or both. The measurement is that of libneo,
+# shared with MILCA and compiled here because libneo builds without its numerics.
 add_library(tiago_islands STATIC
-    src/generated/fieldline_slope.f90
     src/generated/cylindrical_components.f90
-    src/generated/map_invariants.f90
-    src/generated/helical_phase.f90
     src/islands/field_lines.f90
-    src/islands/island_measure.f90)
+    ${libneo_SOURCE_DIR}/src/island_measure.f90)
 set_target_properties(tiago_islands PROPERTIES
     Fortran_STANDARD 2018
     Fortran_STANDARD_REQUIRED YES)
@@ -1492,9 +1490,9 @@ add_test(NAME tiago_island_poincare_only COMMAND ${CMAKE_COMMAND}
     -DTIAGO_ISLAND=$<TARGET_FILE:tiago_island>
     -DOUTPUT=${TIAGO_BINARY_DIR}/tests/island-poincare-only
     -P ${TIAGO_SOURCE_DIR}/tests/check_island_poincare.cmake)
-add_executable(test_island_measure tests/test_island_measure.f90)
-target_link_libraries(test_island_measure PRIVATE tiago_islands)
-add_test(NAME tiago_island_measure COMMAND test_island_measure)
+add_executable(test_field_lines tests/test_field_lines.f90)
+target_link_libraries(test_field_lines PRIVATE tiago_islands)
+add_test(NAME tiago_field_lines COMMAND test_field_lines)
 add_executable(test_island_vmec tests/test_island_vmec.f90)
 target_link_libraries(test_island_vmec PRIVATE tiago_islands)
 add_test(NAME tiago_island_vmec COMMAND test_island_vmec ${TIAGO_WOUT_SIMSOPT_SMALL})

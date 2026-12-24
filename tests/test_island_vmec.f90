@@ -5,7 +5,7 @@ program test_island_vmec
     use tiago_field_lines, only: cartesian_line_field_t
     use tiago_vmec_state, only: vmec_state_t
     use tiago_real_space_state, only: located_t, locate_ok
-    use tiago_island_measure, only: trace_options_t, poincare_section
+    use neo_island_measure, only: trace_options_t, poincare_section
     implicit none
     real(dp), parameter :: pi = acos(-1.0_dp)
     type(cartesian_line_field_t) :: field

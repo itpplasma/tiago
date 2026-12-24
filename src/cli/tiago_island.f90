@@ -7,7 +7,7 @@ program tiago_island
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     use tiago_field_lines, only: cartesian_line_field_t, read_scaled_coils
     use tiago_vmec_state, only: vmec_state_t
-    use tiago_island_measure, only: trace_options_t, island_point_t, &
+    use neo_island_measure, only: trace_options_t, island_point_t, &
         island_width_t, periodic_point, island_width, poincare_section
 #ifdef TIAGO_ENABLE_SPECTRE
     use tiago_spectre_source, only: spectre_source_t
