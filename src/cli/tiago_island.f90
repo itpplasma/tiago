@@ -117,7 +117,7 @@ program tiago_island
         tm(3) = wall()
         if (op%status == 0 .and. measure_width) then
             call island_width(field, [dist - half_span, dist + half_span], dist, &
-                              ax%x, dir, phi0, width_turns, real(map_turns, dp), m, wopt, wd, &
+                              ax%x, dir, phi0, width_turns, real(map_turns, dp), wopt, wd, &
                               scans=scans)
             write (f, '(a,i0,6(a,es24.15e3),a)') '"width": {"status": ', wd%status, &
                 ', "metres": ', wd%metres, ', "trace_error": ', wd%trace_error, &
