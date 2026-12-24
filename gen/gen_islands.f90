@@ -1,30 +1,18 @@
 program gen_islands
-    ! Pointwise kernels of the field-line and island module (src/islands).
+    ! Pointwise kernels of the field-line module (src/islands).
     use fortsym_string, only: str, chars
-    use fortsym_expr, only: expr_t, sym, sin, cos, atan2, operator(+), &
-        operator(-), operator(*), operator(/)
+    use fortsym_expr, only: expr_t, sym, sin, cos, operator(+), &
+        operator(-), operator(*)
     use fortsym_diff, only: diff
     use fortsym_kernel, only: kernel_spec_t, emit_kernel
     implicit none
-    type(expr_t) :: r, br, bphi, bz, phi, bx, by, a, b, c, d, x, y, m, n
+    type(expr_t) :: phi, bx, by
 
-    r = sym('r'); br = sym('br'); bphi = sym('bphi'); bz = sym('bz')
     phi = sym('phi'); bx = sym('bx'); by = sym('by')
-    a = sym('a'); b = sym('b'); c = sym('c'); d = sym('d')
-    x = sym('x'); y = sym('y'); m = sym('m'); n = sym('n')
-    ! dR/dphi and dZ/dphi of a field line in right-handed (R, phi, Z).
-    call emit('fieldline_slope', [r, br, bphi, bz], &
-        [character(8) :: 'r', 'br', 'bphi', 'bz'], [r*br/bphi, r*bz/bphi])
     ! Cartesian (Bx, By) to cylindrical (BR, Bphi) at toroidal angle phi.
     call emit('cylindrical_components', [phi, bx, by], &
         [character(8) :: 'phi', 'bx', 'by'], &
         [bx*cos(phi) + by*sin(phi), by*cos(phi) - bx*sin(phi)])
-    ! Greene's residue (2 - tr J)/4 and det J of a 2x2 return-map Jacobian.
-    call emit('map_invariants', [a, b, c, d], [character(8) :: 'a', 'b', 'c', 'd'], &
-        [(2 - a - d)/4, a*d - b*c])
-    ! Helical phase m theta - n phi of a section point (x, y) about the axis.
-    call emit('helical_phase', [x, y, m, n, phi], &
-        [character(8) :: 'x', 'y', 'm', 'n', 'phi'], [m*atan2(y, x) - n*phi])
 contains
     subroutine emit(name, v, names, values)
         character(len=*), intent(in) :: name
