@@ -396,3 +396,6 @@ git diff --exit-code -- src/generated/axisym_green.f90 src/generated/axisym_gree
 ```
 
 `tiago_axisym_magnetics` checks the kernel against straight-segment Biot–Savart.
+
+`gen_edge_probe` (FortSym `cd4f7bb47e69a794da926ac9f03930efa9e49581`) emits the ion saturation current,
+the Mach number and the floating potential of a probe with their partial derivatives.

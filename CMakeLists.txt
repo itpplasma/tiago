@@ -958,6 +958,8 @@ add_executable(tiago_signal_predict src/cli/tiago_signal_predict.f90)
 target_link_libraries(tiago_signal_predict PRIVATE tiago_inference_core)
 add_executable(tiago_linear_infer src/cli/tiago_linear_infer.f90)
 target_link_libraries(tiago_linear_infer PRIVATE tiago_inference_core)
+add_executable(tiago_edge_fit src/cli/tiago_edge_fit.f90)
+target_link_libraries(tiago_edge_fit PRIVATE tiago_inference_core)
 add_executable(tiago_ece_transfer_batch src/cli/tiago_ece_transfer_batch.f90)
 target_link_libraries(tiago_ece_transfer_batch PRIVATE tiago_inference)
 
@@ -983,6 +985,9 @@ set_tests_properties(tiago_grouped_prediction PROPERTIES TIMEOUT 60)
 add_test(NAME tiago_signal_correlation COMMAND ${Python3_EXECUTABLE}
     ${TIAGO_SOURCE_DIR}/tests/check_signal_correlation.py $<TARGET_FILE:tiago_signal_predict>)
 set_tests_properties(tiago_signal_correlation PROPERTIES TIMEOUT 60)
+add_test(NAME tiago_edge_fit COMMAND ${Python3_EXECUTABLE}
+    ${TIAGO_SOURCE_DIR}/tests/check_edge_fit.py $<TARGET_FILE:tiago_edge_fit>)
+set_tests_properties(tiago_edge_fit PROPERTIES TIMEOUT 60)
 add_test(NAME tiago_linear_inference COMMAND ${Python3_EXECUTABLE}
     ${TIAGO_SOURCE_DIR}/tests/check_linear_inference.py $<TARGET_FILE:tiago_linear_infer>)
 set_tests_properties(tiago_linear_inference PROPERTIES TIMEOUT 60)
@@ -1366,6 +1371,12 @@ target_link_libraries(benchmark_ece_recorded PRIVATE tiago_ece_recorded_fixture)
 add_executable(test_robust_signals tests/test_robust_signals.f90)
 target_link_libraries(test_robust_signals PRIVATE tiago_inference)
 add_test(NAME tiago_robust_signals COMMAND test_robust_signals)
+if(TARGET gen_edge_probe)
+    add_test(NAME tiago_edge_probe_codegen COMMAND ${CMAKE_COMMAND}
+        -DGENERATOR=$<TARGET_FILE:gen_edge_probe> -DSOURCE=${TIAGO_SOURCE_DIR}
+        -DOUTPUT=${TIAGO_BINARY_DIR}/tests/edge-probe-codegen
+        -P ${TIAGO_SOURCE_DIR}/tests/check_edge_probe_codegen.cmake)
+endif()
 if(TARGET gen_robust_signals)
     add_test(NAME tiago_robust_codegen COMMAND ${CMAKE_COMMAND}
         -DGENERATOR=$<TARGET_FILE:gen_robust_signals> -DSOURCE=${TIAGO_SOURCE_DIR}
