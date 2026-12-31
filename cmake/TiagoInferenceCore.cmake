@@ -11,7 +11,10 @@ add_library(tiago_inference_core STATIC
     "${_tiago_core_source}/inference/local_posterior.f90"
     "${_tiago_core_source}/inference/linear_posterior.f90"
     "${_tiago_core_source}/inference/signal_correlation.f90"
-    "${_tiago_core_source}/inference/inference_engines.f90")
+    "${_tiago_core_source}/inference/inference_engines.f90"
+    "${_tiago_core_source}/generated/edge_probe_signal.f90"
+    "${_tiago_core_source}/inference/edge_provider.f90"
+    "${_tiago_core_source}/inference/edge_posterior.f90")
 target_link_libraries(tiago_inference_core PUBLIC fortinfer fortnum ${LAPACK_LIBRARIES})
 
 add_library(tiago_point_diagnostics STATIC
