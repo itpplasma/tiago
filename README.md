@@ -41,6 +41,9 @@ Status: research code under active development; interfaces may change.
   ([fast-ion diagnostics](docs/fast-ion-diagnostics.md)).
 - Synthetic infrared signals of fast-ion wall losses, from loss events to
   surface temperature and raw camera signal ([wall synthetic](docs/wall-synthetic.md)).
+- Transport parameters of an edge plasma code from Langmuir and Mach probes
+  and point measurements, with prediction of further plasmas
+  ([edge probes](docs/edge-probes.md)).
 - Joint inference of equilibrium and kinetic profiles from several
   diagnostics, with archive access over HTTP/REST or from netCDF files.
 - Validation against STELLOPT `xdiagno` and finite differences.
@@ -88,6 +91,7 @@ Magnetics and reconstruction:
 - [Magnetic diagnostics and plasma response](docs/magnetics.md)
 - [Equilibrium reconstruction](docs/reconstruction.md)
 - [Axisymmetric free-boundary equilibria](docs/axisymmetric-free-boundary.md) (design)
+- [Edge transport from probe measurements](docs/edge-probes.md)
 - [MSE](docs/mse.md), [sensor sets](docs/sensor-sets.md)
 - [Impurity flow](docs/impurity-flow.md): radial electric field and poloidal-flow coefficient from Doppler velocities
 - [Field lines and islands](docs/islands.md): axis, O and X points, island width and phase
